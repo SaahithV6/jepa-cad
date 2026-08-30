@@ -47,11 +47,28 @@ NUSSELT_COEFF = 0.026
 
 #: Coolant properties for regenerative cooling, per fuel: specific heat
 #: J/(kg K) and the temperature it must stay below in the jacket.
+#:
+#: The four limits do not mean the same thing, and a reader whose design just
+#: failed on one of them needs to know which kind it was.
+#:
+#: RP1, CH4 and MMH are fluid chemistry. Kerosene cokes -- it cracks and lays
+#: carbon on the channel wall, which insulates it and runs it hotter until it
+#: burns through -- and 700 K is roughly where that starts. Methane cokes at a
+#: lower temperature and MMH decomposes. Those are properties of the
+#: propellant, and exceeding them is a real burn-through.
+#:
+#: Hydrogen is not. It does not coke and does not decompose at any temperature
+#: a jacket reaches, so 500 K is not a property of the fluid: it stands in for
+#: the wall, where hydrogen embrittlement and the material's own service
+#: temperature bound the design. That makes it the softest of the four and the
+#: one most worth questioning when it is what fails a vehicle -- a 50 kg to
+#: 400 km LOX/LH2 stage comes out 17 K past it, on a limit that describes the
+#: channel rather than what is flowing through it.
 COOLANTS = {
-    "rp1": {"cp": 2100.0, "max_temp_k": 700.0},
-    "lh2": {"cp": 14300.0, "max_temp_k": 500.0},
-    "ch4": {"cp": 3500.0, "max_temp_k": 600.0},
-    "mmh": {"cp": 2900.0, "max_temp_k": 550.0},
+    "rp1": {"cp": 2100.0, "max_temp_k": 700.0, "limit": "coking"},
+    "lh2": {"cp": 14300.0, "max_temp_k": 500.0, "limit": "wall"},
+    "ch4": {"cp": 3500.0, "max_temp_k": 600.0, "limit": "coking"},
+    "mmh": {"cp": 2900.0, "max_temp_k": 550.0, "limit": "decomposition"},
 }
 
 
@@ -217,6 +234,9 @@ def regenerative_cooling(heat_load_w: float, fuel_flow_kg_s: float,
         "delta_t_k": delta_t,
         "outlet_temp_k": outlet,
         "limit_temp_k": props["max_temp_k"],
+        # What kind of limit it is, so a verdict can say whether exceeding it
+        # is fluid chemistry or a property of the channel wall.
+        "limit_kind": props.get("limit", "unspecified"),
         "margin_k": props["max_temp_k"] - outlet,
         "feasible": outlet <= props["max_temp_k"],
         "heat_load_w": float(heat_load_w),

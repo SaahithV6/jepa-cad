@@ -317,10 +317,28 @@ def engine_thermal_findings(thermal: dict | None,
                 "check": "regenerative cooling closes",
                 "passed": False,
                 "detail": (
-                    f"{fuel} leaves the jacket at {outlet:.0f} K against its "
-                    f"own {limit:.0f} K limit, {-margin:.0f} K past it. The "
-                    f"coolant cannot carry the heat load: this is a "
-                    f"burn-through, not a thin margin"),
+                    f"{fuel} leaves the jacket at {outlet:.0f} K against a "
+                    f"{limit:.0f} K limit, {-margin:.0f} K past it. The "
+                    f"coolant cannot carry the heat load"
+                    + (f": this is a burn-through, not a thin margin -- "
+                       f"{fuel} cokes above that temperature and lays carbon "
+                       f"on the channel wall, which insulates it and runs it "
+                       f"hotter still"
+                       if cool.get("limit_kind") == "coking" else
+                       f": {fuel} decomposes above that temperature"
+                       if cool.get("limit_kind") == "decomposition" else
+                       f". That limit describes the channel wall rather than "
+                       f"the fluid -- hydrogen neither cokes nor decomposes, "
+                       f"and its jacket limit stands in for embrittlement and "
+                       f"the material's own service temperature. It is the "
+                       f"softest of the four and the one most worth "
+                       f"questioning when it is what fails a vehicle"
+                       if cool.get("limit_kind") == "wall" else
+                       # Unknown kind keeps the statement that was there
+                       # before: naming no mechanism is not the same as
+                       # saying nothing, and an entry without a limit_kind
+                       # should not lose its verdict's explanation.
+                       f": this is a burn-through, not a thin margin")),
                 "severity": "fail"})
         elif not cool.get("feasible"):
             # The flag and the numbers disagree. Reporting the worse of the two

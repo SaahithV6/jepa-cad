@@ -190,3 +190,51 @@ def test_a_working_analysis_is_unaffected_by_the_new_arguments():
                                         applies=True)
     assert plain == with_args
     assert len(plain) == 2
+
+
+def test_the_finding_says_which_kind_of_limit_was_exceeded():
+    """Coking, decomposition and a wall limit are different claims.
+
+    RP1 and CH4 coke: they crack and lay carbon on the channel wall, which
+    insulates it and runs it hotter until it burns through. MMH decomposes.
+    Those are properties of the propellant and exceeding them is a real
+    burn-through.
+
+    Hydrogen does neither at any temperature a jacket reaches, so its 500 K is
+    not a fluid property -- it stands in for embrittlement and the wall's own
+    service temperature. A 50 kg to 400 km LOX/LH2 stage fails on it by 17 K,
+    and a reader deciding what to do about that needs to know the limit
+    describes the channel rather than what is flowing through it.
+    """
+    def cooling(fuel, kind):
+        return {"throat_heat_flux_MWm2": 35.0,
+                "coolant": {"fuel": fuel, "margin_k": -17.0,
+                            "outlet_temp_k": 517.0, "limit_temp_k": 500.0,
+                            "feasible": False, "limit_kind": kind}}
+
+    coking = _by_check(engine_thermal_findings(cooling("rp1", "coking")),
+                       "regenerative cooling closes")
+    assert "cokes above that temperature" in coking["detail"]
+
+    wall = _by_check(engine_thermal_findings(cooling("lh2", "wall")),
+                     "regenerative cooling closes")
+    assert "describes the channel wall rather than the fluid" in wall["detail"]
+    assert "cokes above" not in wall["detail"], (
+        "hydrogen does not coke and the finding must not say it does")
+
+    decomp = _by_check(engine_thermal_findings(cooling("mmh", "decomposition")),
+                       "regenerative cooling closes")
+    assert "decomposes above" in decomp["detail"]
+
+
+def test_the_coolant_table_records_what_each_limit_means():
+    """Four numbers with three different physical bases, stated as such."""
+    from cadflow.thermal import COOLANTS
+
+    kinds = {f: p.get("limit") for f, p in COOLANTS.items()}
+    assert kinds["rp1"] == "coking"
+    assert kinds["ch4"] == "coking"
+    assert kinds["mmh"] == "decomposition"
+    assert kinds["lh2"] == "wall", (
+        "hydrogen's jacket limit is not a fluid property and must not be "
+        "filed as one")
