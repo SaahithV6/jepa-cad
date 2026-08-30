@@ -1847,9 +1847,19 @@ def main() -> int:
                         "as long as the pressure does. A tank is dry on the pad "
                         "before pressurisation, dry in transport and handling, "
                         "and dry once its stage is spent, and it must not fold "
-                        "in any of those. The interstages are dry throughout, "
-                        "carry the same axial load with no pressure to relieve "
-                        "them, and this packet does not analyse them separately")
+                        # This sentence used to end "and this packet does not
+                        # analyse them separately", which stopped being true
+                        # when the dry-structure check was added. The packet
+                        # then told a reader a check had not been done while
+                        # listing its passing result twenty lines later. A
+                        # document that contradicts itself gives a reader no
+                        # way to know which half to believe, and the direction
+                        # of the error does not much matter.
+                        "in any of those. The interstages are dry throughout "
+                        "and carry the same axial load with no pressure to "
+                        "relieve them, which is why they are checked "
+                        "separately under 'interstage buckling, "
+                        "unpressurised' below")
                 else:
                     _press_notes.append(
                         "bending exceeds the pressure relief, so the wall is in "
@@ -2235,12 +2245,25 @@ def main() -> int:
                              "neither this packet's modal analysis nor its "
                              "component checks describe what happens next.")
                 else:
+                    # "Baffles are not modelled" stopped being true when
+                    # slosh_baffles was wired in: they are sized against the
+                    # separation criterion below and their mass is charged to
+                    # the closure. The claim survived because it sits in a
+                    # different branch from the code that falsified it, which
+                    # is how prose goes stale -- the capability was added where
+                    # it was needed and the sentence denying it was somewhere
+                    # else. What remains true is the narrower point this
+                    # sentence was making, so that is what it now says.
                     L.append(f"\nStructural coupling is not a concern at these "
                              f"frequencies. Control coupling may still be: the "
                              f"slosh modes here sit at a few hertz, which is "
                              f"where launch vehicle control bandwidth normally "
                              f"lives, and this packet does not size a control "
-                             f"system. Baffles are not modelled.")
+                             f"system. Baffles are sized below where the "
+                             f"separation criterion requires them, but that "
+                             f"criterion is about damping the mode, not about "
+                             f"keeping it clear of a control loop nobody here "
+                             f"has designed.")
             L.append("")
 
             # Control authority and bandwidth. This is where the sections above
