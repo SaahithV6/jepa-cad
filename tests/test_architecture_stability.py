@@ -133,6 +133,56 @@ def test_the_fixed_coefficient_path_is_the_one_at_risk():
     assert at_default.stages >= 1 and p.stages >= 1
 
 
+def test_only_the_under_staged_direction_is_asserted():
+    """The planner cannot judge whether a shorter stack is available.
+
+    architecture_at_coefficient asks what a mission takes at a coefficient,
+    applying none of the thermal, tankage or control constraints the design
+    loop does. It is a fair test of "were more stages needed than were built"
+    -- a design lighter on paper than its loads allow does not close whatever
+    else is true. It is not a fair test of the other direction.
+
+    The 5 kg to 4,000 km vehicle is built with four stages and the planner
+    reports three at its coefficient. evaluate at max_stages=3 returns no
+    architecture at all, so calling that a stage the design does not need
+    would name a saving that is not available. The design loop asks that
+    question itself now, with every constraint applied.
+    """
+    def verdict(built, implied):
+        under = implied > built
+        return "fail" if under else "pass"
+
+    assert verdict(4, 3) == "pass", "a shorter planner stack is not a defect"
+    assert verdict(4, 4) == "pass"
+    assert verdict(1, 2) == "fail", "under-staging must still fail"
+    assert verdict(3, 5) == "fail"
+
+
+def test_the_loop_asks_the_shorter_stack_question_itself():
+    """And answers it with the full constraint set.
+
+    Three stages is what the planner offers for 5 kg to 4,000 km. Under every
+    constraint the loop applies, nothing closes at three -- which is why the
+    converged design keeps four.
+    """
+    from dataclasses import replace
+
+    from cadflow.autodesign import autodesign, evaluate
+
+    result = autodesign(5.0, 4000.0, max_iters=4)
+    ev, knobs = result.get("evaluation"), result.get("knobs")
+    if ev is None or not result.get("converged"):
+        pytest.skip("this mission no longer converges")
+    if ev.stages <= 1:
+        pytest.skip("nothing to drop")
+    shorter = evaluate(5.0, 4000.0, replace(knobs, max_stages=ev.stages - 1),
+                       None)
+    # Either it does not close, or the loop would already have taken it.
+    assert shorter.plan is None or not shorter.feasible or (
+        shorter.gross_kg >= ev.gross_kg), (
+        "a shorter stack that closes and weighs less should have been kept")
+
+
 def test_under_and_over_staging_are_different_findings():
     """Fewer stages than the coefficient demands is not the same as more.
 

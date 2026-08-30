@@ -3923,8 +3923,28 @@ def main() -> int:
             # with four stages where three now suffice -- was told its
             # architecture rested on a number it contradicts, in the direction
             # that is false of it.
-            _stable = (_stable_n == p.stages)
-            _under = _stable_n > p.stages
+            # Only the under-staged direction is sound here.
+            #
+            # architecture_at_coefficient asks the planner what a mission takes
+            # at a given coefficient. That is a fair test of "were more stages
+            # required than were built" -- a design lighter on paper than its
+            # loads allow does not close, whatever else is true of it.
+            #
+            # It is not a fair test of the other direction. The planner does
+            # not apply the thermal, tankage and control constraints the design
+            # loop does, so it will happily report a shorter stack that the
+            # full evaluation rejects. The 5 kg to 4,000 km vehicle is built
+            # with four stages and the planner says three suffice at its
+            # coefficient; evaluate at max_stages=3 returns no architecture at
+            # all. Reporting that as a stage the design does not need would be
+            # naming a saving that is not available.
+            #
+            # The loop now tries the shorter stack itself, with every
+            # constraint applied, so the question is asked where it can be
+            # answered.
+            # Built at least as many stages as the coefficient demands.
+            _under = bool(_stable_n) and _stable_n > p.stages
+            _stable = not _under
             _assembly_findings.append({
                 "check": "architecture holds at its own structural coefficient",
                 "passed": bool(_stable),
@@ -3932,8 +3952,14 @@ def main() -> int:
                     f"this vehicle's own loads demand a structural coefficient "
                     f"of {_arch_coeff:.3f}, and it was built with "
                     f"{p.stages} stage(s)"
-                    + (f", which is what this mission is given at that "
-                       f"coefficient"
+                    + ((f", which is what this mission is given at that "
+                        f"coefficient"
+                        if _stable_n == p.stages else
+                        f", at or above the {_stable_n} the planner alone "
+                        f"would use at that coefficient. The planner does not "
+                        f"apply the thermal, tankage and control constraints "
+                        f"the design loop does, so a shorter stack it offers "
+                        f"is not necessarily one that closes")
                        if _stable else
                        f"; re-planned at {_arch_coeff:.3f} the same mission "
                        f"takes {_stable_n} stage(s). The stage count was "
@@ -3941,17 +3967,8 @@ def main() -> int:
                        f"loads require, so the architecture rests on a number "
                        f"the design contradicts -- run with --solve-structure, "
                        f"which re-plans at each coefficient it solves"
-                       if _under else
-                       f"; re-planned at {_arch_coeff:.3f} the same mission "
-                       f"takes only {_stable_n} stage(s). The design loop adds "
-                       f"stages to close a mass budget and its thermal and "
-                       f"material repairs then lighten the structure, but it "
-                       f"never re-checks downward -- so this vehicle carries a "
-                       f"separation event and a set of failure modes it no "
-                       f"longer needs. It flies; it is heavier and more "
-                       f"complex than its own coefficient asks for")),
-                "severity": ("pass" if _stable
-                             else "fail" if _under else "unverified")})
+                       if _under else "")),
+                "severity": "pass" if _stable else "fail"})
     except Exception as _aexc:  # noqa: BLE001
         print(f"architecture stability check unavailable: {_aexc}", flush=True)
 

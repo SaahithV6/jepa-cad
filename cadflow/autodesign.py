@@ -861,6 +861,46 @@ def _afford_tankage(payload_kg, apogee_km, knobs, ev, limits):
     }
 
 
+def _drop_a_stage_if_it_still_closes(payload_kg, apogee_km, ev, knobs, limits,
+                                     history, iteration):
+    """Try the converged stack one stage shorter, and keep it if it holds.
+
+    The loop escalates stage count to close a mass budget and never comes
+    back down, so a design whose structure was lightened afterwards keeps an
+    architecture chosen for the heavier one. Returns the original evaluation
+    unchanged unless the shorter stack converges cleanly.
+    """
+    current = int(getattr(ev, "stages", 0) or 0)
+    if current <= 1:
+        return ev, knobs, history
+    try:
+        trial_knobs = replace(knobs, max_stages=current - 1)
+        trial = evaluate(payload_kg, apogee_km, trial_knobs, limits)
+    except Exception:  # noqa: BLE001 - an optimisation, never a gate
+        return ev, knobs, history
+
+    if trial.plan is None or not trial.feasible:
+        return ev, knobs, history
+    shares = _tankage_shares(trial, trial_knobs)
+    if shares and not all(f["feasible"] for f in shares):
+        return ev, knobs, history
+    if trial.gross_kg > ev.gross_kg:
+        # Fewer stages that weigh more is not a simplification worth taking.
+        return ev, knobs, history
+
+    history.append({
+        "iteration": iteration + 1,
+        "note": (f"dropped a stage after the repairs: {current} -> "
+                 f"{trial.stages}, gross {ev.gross_kg:.1f} -> "
+                 f"{trial.gross_kg:.1f} kg. The escalation that closed the "
+                 f"mass budget was no longer needed once the structure had "
+                 f"been lightened"),
+        "stages": trial.stages,
+        "gross_kg": trial.gross_kg,
+        "violations": []})
+    return trial, trial_knobs, history
+
+
 def autodesign(payload_kg: float, apogee_km: float,
                knobs: Knobs | None = None, limits: dict | None = None,
                max_iters: int = 12) -> dict:
@@ -954,6 +994,27 @@ def autodesign(payload_kg: float, apogee_km: float,
                     "conflict": tankage_conflict,
                     "alternatives": afforded["alternatives"],
                     "violations": []})
+
+            # Having converged, ask whether a stage can come back off.
+            #
+            # This loop only ever adds stages. It escalates to close a mass
+            # budget, and its later repairs -- a blanket over a lighter alloy,
+            # a different nose, a chamber pressure -- make the structure
+            # lighter than the architecture was chosen for. Nothing looked
+            # again.
+            #
+            # 5 kg to 4,000 km converges at four stages while its own solved
+            # coefficient of 0.183 implies three, so the vehicle carries a
+            # separation event and a set of failure modes it no longer needs.
+            # The packet's architecture check reports that; the loop should not
+            # have left it there.
+            #
+            # One trial, not a search: try the stack one shorter and keep it
+            # only if it converges and the tankage still closes. A stage is
+            # cheap to drop and expensive to be wrong about, so anything less
+            # than a clean pass leaves the design alone.
+            ev, knobs, history = _drop_a_stage_if_it_still_closes(
+                payload_kg, apogee_km, ev, knobs, limits, history, i)
 
             # `conflict` is present on every return path. It used to appear
             # only when the loop gave up, so a caller had to know which branch
