@@ -22,7 +22,7 @@ if str(ROOT) not in sys.path:
 
 from cadflow.manifest import JobManifest  # noqa: E402
 from cadflow.pipeline import run_pipeline  # noqa: E402
-from models.cad_decoder import assembly_params_to_constraints  # noqa: E402
+from models.assembly_params import assembly_params_to_constraints  # noqa: E402
 from scripts.smoke_params_to_assembly import constraints_to_geometry  # noqa: E402
 
 
