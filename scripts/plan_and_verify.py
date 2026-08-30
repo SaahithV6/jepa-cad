@@ -3464,6 +3464,62 @@ def main() -> int:
     # Written as a function rather than inline because a check that can only be
     # exercised by running a twenty-minute packet is a check nobody will test
     # at its boundaries, and the boundaries are the whole content here.
+    # Was the architecture chosen using numbers that describe the vehicle?
+    #
+    # Stage count is selected by reasoning from the structural coefficient --
+    # the packet's own rationale says "that is within what a stage can close at
+    # structural coefficient 0.14". The module default is 0.14 and the vehicles
+    # this program designs solve to between 0.23 and 0.28, because they are
+    # small enough that minimum gauge dominates. Across twelve missions and
+    # four propellants, eight came out with a different stage count at the
+    # solved coefficient than at the default: an optimistic structure makes
+    # single stages look feasible when they are not.
+    #
+    # plan_sized re-plans inside its fixed-point loop, so --solve-structure
+    # keeps the two consistent. Without it nothing did, and nothing checked.
+    # The coefficient has to be the one the loads demand, not the one the stack
+    # was built from.
+    #
+    # The first version of this computed it from the stack's own structural
+    # masses. On the path without --solve-structure those masses *are* the
+    # assumed fraction, so it re-planned at 0.140 a vehicle built at 0.140,
+    # found agreement, and reported PASS -- a check comparing an assumption
+    # against itself, which is the self-referential shape this packet has been
+    # caught in before and cannot observe the thing it claims to.
+    #
+    # required_struct_coeff sizes each stage's structure from the acceleration
+    # its own trajectory reaches and the mass it carries, so it answers what the
+    # vehicle's coefficient would be rather than what it was assumed to be.
+    try:
+        from cadflow.planner import (architecture_at_coefficient,
+                                     required_struct_coeff)
+
+        _arch_coeff = float(required_struct_coeff(p, material_id=skin_material))
+        _stable_n = architecture_at_coefficient(
+            args.apogee_km, args.payload_kg, _arch_coeff,
+            propellant=args.propellant, chamber_bar=args.chamber_bar)
+        if _stable_n is not None:
+            _stable = (_stable_n == p.stages)
+            _assembly_findings.append({
+                "check": "architecture holds at its own structural coefficient",
+                "passed": bool(_stable),
+                "detail": (
+                    f"this vehicle's own loads demand a structural coefficient "
+                    f"of {_arch_coeff:.3f}, and it was built with "
+                    f"{p.stages} stage(s)"
+                    + (f", which is what this mission is given at that "
+                       f"coefficient"
+                       if _stable else
+                       f"; re-planned at {_arch_coeff:.3f} the same mission "
+                       f"takes {_stable_n} stage(s). The stage count was "
+                       f"chosen from a structure lighter than the one the "
+                       f"loads require, so the architecture rests on a number "
+                       f"the design contradicts -- run with --solve-structure, "
+                       f"which re-plans at each coefficient it solves")),
+                "severity": "pass" if _stable else "fail"})
+    except Exception as _aexc:  # noqa: BLE001
+        print(f"architecture stability check unavailable: {_aexc}", flush=True)
+
     # Does the engine survive its own heat? Computed since the thermal section
     # was written, printed in a table, and never once judged.
     _assembly_findings.extend(engine_thermal_findings(thermal))

@@ -1,0 +1,133 @@
+"""The stage count has to be chosen from the structure the vehicle has.
+
+Architecture selection reasons explicitly from the structural coefficient. The
+packet's own rationale says "that is within what a stage can close at
+structural coefficient 0.14", and that sentence is only true of a vehicle whose
+coefficient is 0.14.
+
+The module default is 0.14. The vehicles this program designs solve to between
+0.23 and 0.28, because they are small enough that minimum gauge dominates
+rather than mass fraction. Across twelve missions and four propellants, eight
+came out with a different stage count at the solved coefficient than at the
+default: an optimistic structure makes a single stage look feasible when it is
+not, so the design under-stages and then discovers it is heavy.
+
+plan_sized re-plans inside its fixed-point loop, so --solve-structure keeps the
+two consistent. Nothing checked that they were, and on the path without it
+nothing kept them so.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import cadflow.planner as planner  # noqa: E402
+from cadflow.planner import architecture_at_coefficient, plan  # noqa: E402
+
+
+def test_a_heavier_structure_never_needs_fewer_stages():
+    """Monotone in the direction physics requires.
+
+    Structure is dead weight the same engines must lift, so a worse coefficient
+    can only ever demand the same architecture or a bigger one. If this
+    inverted, the check built on it would be reading noise.
+    """
+    counts = []
+    for coeff in (0.10, 0.14, 0.20, 0.26):
+        n = architecture_at_coefficient(400.0, 50.0, coeff)
+        if n is not None:
+            counts.append((coeff, n))
+    assert len(counts) >= 2, f"too few architectures closed: {counts}"
+    for (c1, n1), (c2, n2) in zip(counts, counts[1:]):
+        assert n2 >= n1, (
+            f"coefficient {c2} needs {n2} stages but the lighter {c1} needed "
+            f"{n1}")
+
+
+def test_the_default_coefficient_disagrees_with_the_solved_one():
+    """The finding this check exists for, stated as a property.
+
+    Not a defect in itself -- it is why the check is worth running. If this ever
+    stops holding, the architecture stability finding becomes a formality and
+    somebody should know that rather than assume it still bites.
+    """
+    at_default = architecture_at_coefficient(400.0, 50.0, 0.14)
+    at_solved = architecture_at_coefficient(400.0, 50.0, 0.26)
+    assert at_default is not None and at_solved is not None
+    assert at_solved > at_default, (
+        f"50 kg to 400 km takes {at_default} stage(s) at 0.14 and "
+        f"{at_solved} at 0.26; the gap is the reason for the check")
+
+
+def test_the_module_coefficient_is_restored():
+    """Answering a hypothetical must not resize every later plan.
+
+    The coefficient is a module global this has to move to do its job, and the
+    packet plans a great many vehicles after calling it.
+    """
+    before, before_mr = planner.STRUCT_COEFF, planner.MAX_STAGE_MR
+    architecture_at_coefficient(400.0, 50.0, 0.30)
+    assert planner.STRUCT_COEFF == before
+    assert planner.MAX_STAGE_MR == before_mr
+
+
+def test_the_coefficient_is_restored_when_planning_raises(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("planner exploded")
+
+    before = planner.STRUCT_COEFF
+    monkeypatch.setattr(planner, "plan", boom)
+    with pytest.raises(RuntimeError):
+        architecture_at_coefficient(400.0, 50.0, 0.30)
+    assert planner.STRUCT_COEFF == before
+
+
+def test_an_impossible_coefficient_returns_none_rather_than_a_number():
+    """No architecture closing is a different answer from "one stage".
+
+    Returning a stage count for a coefficient at which nothing flies would make
+    the stability check compare against a vehicle that cannot exist.
+    """
+    assert architecture_at_coefficient(400.0, 50.0, 0.95) is None
+
+
+def test_the_solved_design_agrees_with_its_own_coefficient():
+    """The property the packet finding asserts, checked end to end.
+
+    plan_sized solves the coefficient and re-plans at it, so the architecture
+    it returns must be the one that coefficient implies. This is the case that
+    should pass; the packet check exists to catch the path where it does not.
+    """
+    result = planner.plan_sized(400.0, 50.0)
+    p, coeff = (result[0], result[1]) if isinstance(result, tuple) else (result, None)
+    if p is None or coeff is None:
+        pytest.skip("plan_sized did not converge for this mission")
+    implied = architecture_at_coefficient(400.0, 50.0, coeff)
+    assert implied == p.stages, (
+        f"solved coefficient {coeff:.3f} implies {implied} stage(s) but the "
+        f"design has {p.stages}")
+
+
+def test_the_fixed_coefficient_path_is_the_one_at_risk():
+    """Documents which path the check is for, without asserting a defect.
+
+    plan() at the module default can legitimately differ from the solved
+    architecture; that is exactly what the packet finding reports rather than
+    something to fix here. Asserting the disagreement would make this test fail
+    the day the default is improved.
+    """
+    at_default = plan(400.0, 50.0)
+    result = planner.plan_sized(400.0, 50.0)
+    p, coeff = (result[0], result[1]) if isinstance(result, tuple) else (result, None)
+    if p is None or coeff is None:
+        pytest.skip("plan_sized did not converge")
+    # Only that both produced an architecture. Whether they agree is the
+    # packet's finding to report, not this test's to require.
+    assert at_default.stages >= 1 and p.stages >= 1

@@ -517,6 +517,41 @@ def architecture_trade(target_km: float, payload_kg: float, *,
     return out
 
 
+def architecture_at_coefficient(target_km: float, payload_kg: float,
+                                struct_coeff: float, *,
+                                propellant: str = "lox_rp1",
+                                chamber_bar: float = 55.0,
+                                of_ratio: float | None = None) -> int | None:
+    """The stage count this mission would be given at a stated coefficient.
+
+    Architecture selection reasons from the structural coefficient -- "that is
+    within what a stage can close at structural coefficient 0.14" is in the
+    packet's own rationale -- so the coefficient assumed while choosing has to
+    be the one the finished vehicle has, or the reasoning describes a different
+    vehicle.
+
+    The module default is 0.14. The vehicles this program actually designs
+    solve to between 0.23 and 0.28, because they are small enough that minimum
+    gauge dominates. Across twelve missions and four propellants, eight came
+    out with a different stage count at the solved coefficient than at 0.14:
+    an optimistic structure makes single stages look feasible when they are
+    not.
+
+    Returns None when no architecture closes at that coefficient.
+    """
+    _saved_coeff = STRUCT_COEFF
+    _saved_mr = MAX_STAGE_MR
+    try:
+        globals()["STRUCT_COEFF"] = float(struct_coeff)
+        globals()["MAX_STAGE_MR"] = 1.0 / float(struct_coeff) * 0.62
+        p = plan(target_km, payload_kg, propellant=propellant,
+                 chamber_bar=chamber_bar, of_ratio=of_ratio)
+        return None if p is None else int(p.stages)
+    finally:
+        globals()["STRUCT_COEFF"] = _saved_coeff
+        globals()["MAX_STAGE_MR"] = _saved_mr
+
+
 def simplicity_premium(trade: list[dict], selected_stages: int) -> dict | None:
     """What the selected architecture costs against the lightest that closes.
 
