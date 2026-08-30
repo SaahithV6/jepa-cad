@@ -380,6 +380,62 @@ def wind_incidence_finding(vehicle_ms: float, altitude_m: float,
             "severity": "fail"}
 
 
+APOGEE_CHECK = "the vehicle reaches the apogee it was asked for"
+
+#: How far the flown apogee may sit from the requested one before the search
+#: is judged not to have converged, as a fraction.
+#:
+#: Three times planner.SOLVE_TOL. The search accepts the first iterate inside
+#: its tolerance and keeps the closest one it found otherwise, so a small
+#: overshoot is normal; a large one means it never bracketed the mission.
+#: Rejecting at the solver's own tolerance would fail vehicles the solver
+#: considers solved.
+APOGEE_CONVERGED_PCT = 1.5
+
+
+def apogee_finding(requested_km: float, achieved_km: float) -> dict | None:
+    """Did the vehicle reach the altitude the specification asked for?
+
+    The mission requirement, and the one thing this packet had no finding for.
+    It computed the error, printed it in the first paragraph, and never judged
+    it -- so a 100 kg vehicle missing 10,000 km by 9.2% reported an all-pass
+    findings list beside a 923 km miss.
+
+    A pass here is narrower than it looks and the detail says so. It means the
+    propellant search converged on a vehicle whose integrated trajectory
+    reaches the target, not that the vehicle will reach that altitude in
+    flight. The model uncertainties are larger than this tolerance and are
+    reported separately: holding the drag coefficient constant through
+    transonic alone is worth 6 to 25% of apogee depending on how long the
+    vehicle lingers there.
+    """
+    req = float(requested_km)
+    if req <= 0:
+        return None
+    ach = float(achieved_km)
+    err = 100.0 * (ach - req) / req
+    converged = abs(err) <= APOGEE_CONVERGED_PCT
+    shortfall = f"{abs(ach - req):,.0f} km "
+    return {
+        "check": APOGEE_CHECK,
+        "passed": bool(converged),
+        "detail": (
+            f"flew {ach:,.1f} km against {req:,.1f} km requested, "
+            f"{err:+.2f}%"
+            + (f", inside the {APOGEE_CONVERGED_PCT:.1f}% the propellant "
+               f"search is expected to converge to. That means the search "
+               f"found a vehicle whose integrated trajectory reaches the "
+               f"target, not that the vehicle will: the model uncertainties "
+               f"reported below are larger than this tolerance"
+               if converged else
+               f" -- {shortfall}{'over' if err > 0 else 'short'}, outside the "
+               f"{APOGEE_CONVERGED_PCT:.1f}% the propellant search is expected "
+               f"to converge to. The search kept its closest iterate rather "
+               f"than bracketing the mission, so this vehicle is not the one "
+               f"the specification asked for")),
+        "severity": "pass" if converged else "fail"}
+
+
 def was_not_analysed(result: dict) -> bool:
     """Did this component go unchecked, as opposed to checked and failed?
 
@@ -3826,6 +3882,11 @@ def main() -> int:
         DESIGN_ALPHA_RAD, getattr(args, "design_wind_ms", None))
     if _w_finding is not None:
         _assembly_findings.append(_w_finding)
+
+    # The mission requirement itself, which had no finding at all.
+    _apogee_finding = apogee_finding(args.apogee_km, p.achieved_km)
+    if _apogee_finding is not None:
+        _assembly_findings.append(_apogee_finding)
 
     _g_finding = payload_g_finding(
         float(p.trajectory.get("max_axial_g") or 0.0),
