@@ -1514,6 +1514,7 @@ def main() -> int:
     # been this file's most common defect.
     _drag_sensitivity = None
     _pogo = None
+    _eps_ladder_gap = None
     _feed_architecture = None
     _apogee_sensitivity = None
     _press_total_kg = 0.0
@@ -3106,6 +3107,58 @@ def main() -> int:
             _assembly_findings.append(unavailable_finding(
                 "nozzle sized for its ignition ambient", exc))
 
+        # What the positional expansion-ratio ladder costs.
+        #
+        # Every other property of a stage is derived -- the ambient it lights
+        # at comes from the flown trajectory and its throat is sized against
+        # that -- while the expansion ratio is still indexed by stage number.
+        # A second stage gets 30 whether it ignites at 20 kPa or at 1.
+        #
+        # Reported as the size of an assumption, not a correction to apply. The
+        # optimum below prices only the gas: a bell at eps 183 is long and
+        # heavy and has to fit inside the interstage, and none of that is in
+        # this model. Same treatment as the constant transonic drag
+        # coefficient.
+        try:
+            from cadflow.planner import expansion_ratio_gap
+
+            _eps_gap = expansion_ratio_gap(p, propellant=args.propellant)
+            if _eps_gap:
+                L.append("\n### What the expansion-ratio ladder costs\n")
+                L.append("| stage | lights at | eps used | eps optimum "
+                         "| thrust short |")
+                L.append("|---|---|---|---|---|")
+                for _r in _eps_gap:
+                    L.append(
+                        f"| {_r['stage']} | "
+                        f"{_r['ignition_ambient_pa']/1000:,.2f} kPa | "
+                        f"{_r['expansion_ratio_used']:.0f} | "
+                        + ("unbounded | " if _r.get("optimum_is_unbounded")
+                           else f"{_r['expansion_ratio_optimum']:.0f} | ")
+                        + 
+                        f"{_r['thrust_shortfall_pct']:.2f}% |")
+                _worst = max(_eps_gap, key=lambda r: r["thrust_shortfall_pct"])
+                L.append(
+                    f"\nExpansion ratio is assigned by stage position rather "
+                    f"than derived from the air the stage lights in, and the "
+                    f"worst case here is stage {_worst['stage']} at "
+                    f"**{_worst['thrust_shortfall_pct']:.2f}%** of thrust. The "
+                    f"optimum quoted is aerodynamic only: a bell sized for "
+                    f"near-vacuum is long and heavy and has to fit inside the "
+                    f"interstage, none of which this model prices. Read the "
+                    f"column as the size of an assumption rather than "
+                    f"performance available for the taking."
+                    + (" A stage lighting near vacuum has no finite optimum at "
+                       "all -- thrust rises with area until nozzle mass stops "
+                       "it, and nozzle mass is exactly what is missing here, "
+                       "so the shortfall against it is an upper bound on what "
+                       "any real bell could recover."
+                       if any(r.get("optimum_is_unbounded") for r in _eps_gap)
+                       else "") + "\n")
+                _eps_ladder_gap = _eps_gap
+        except Exception as _epx:  # noqa: BLE001
+            print(f"expansion ratio gap unavailable: {_epx}", flush=True)
+
         L.append("\n## Stability\n")
         L.append("| quantity | value |")
         L.append("|---|---|")
@@ -4285,6 +4338,7 @@ def main() -> int:
         "transonic_drag_sensitivity": _drag_sensitivity,
         "apogee_sensitivity": _apogee_sensitivity,
         "pogo": _pogo,
+        "expansion_ratio_gap": _eps_ladder_gap,
         "architecture_trade": _trade,
         "simplicity_premium": _premium,
         "components": results, "all_passed": allp,

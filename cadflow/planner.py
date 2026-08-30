@@ -150,14 +150,43 @@ def build_stack_n(total_prop: float, fractions: list[float], payload: float,
     supported = list(reversed(supported))
     gross = supported[0]
 
-    # expansion ratio rises with stage number: lower stages fight ambient
-    eps_by_stage = [12.0, 30.0, 60.0, 80.0]
+    # Expansion ratio is assigned by stage position, not derived from the air
+    # the stage lights in.
+    #
+    # Everything else about a stage is computed: the ambient it ignites at
+    # comes from the flown trajectory and each throat is sized against it. The
+    # expansion ratio is still a ladder indexed by stage number, so a second
+    # stage gets 30 whether it lights at 20 kPa or at 1.
+    #
+    # Measured against the aerodynamic optimum at each stage's own ignition
+    # pressure: stage 1 is over-expanded at sea level and loses 1.4% of
+    # thrust, and an upper stage lighting near 1 kPa loses 4 to 5%, because
+    # the optimum there is above 120 rather than 30.
+    #
+    # The ladder is not simply wrong. That optimum prices only the gas: a bell
+    # at eps 120 is enormous, and its mass, its length and whether it fits
+    # inside the interstage are costs this model does not carry. The ladder
+    # stands in for those, and replacing it with the aerodynamic optimum would
+    # trade a modelled constraint for an unmodelled one. What is reported is
+    # the size of the gap, not a correction to apply -- the same treatment the
+    # constant transonic drag coefficient gets.
+    # eps_ladder_value owns the ladder, so the gap measurement below cannot
+    # report a shortfall against a different one than the stack was built
+    # with. Left as a literal here for one commit and caught immediately: the
+    # thrust-to-weight ladder had just been de-duplicated three lines up.
+    eps_by_stage = [eps_ladder_value(i) for i in range(4)]
     # Liftoff thrust-to-weight per stage. Exposed as an argument because it is
     # the lever that sets peak axial acceleration: hold thrust while mass falls
     # and acceleration climbs through the burn in proportion to the starting
     # ratio. A design loop that finds 16 g on a 10 g payload has to be able to
     # act on something.
-    twr_by_stage = list(twr_by_stage or [4.5, 3.0, 2.2, 2.0])
+    # _LIFTOFF_TWR, not a second copy of it.
+    #
+    # That constant was named so the engine mass model and the throat sizing
+    # could not disagree about what thrust a stage produces, and this literal
+    # was left standing beside it -- so the fact still had two homes and the
+    # comment claiming otherwise was the only thing holding them together.
+    twr_by_stage = list(twr_by_stage or _LIFTOFF_TWR)
 
     from cadflow.nozzle_ambient import sizing_ambient_pa
 
@@ -946,3 +975,70 @@ def optimise_mixture_ratio(target_km: float, payload_kg: float, *,
     if best is None:
         return None, sweep
     return best[0], sweep
+
+
+def expansion_ratio_gap(p, *, propellant: str = "lox_rp1") -> list[dict] | None:
+    """What the positional expansion-ratio ladder costs, per stage.
+
+    Compares the eps each stage is given against the one that maximises thrust
+    at the ambient pressure it actually ignites at. Returns None rather than an
+    empty list when it cannot be computed, so an absent measurement never reads
+    as no gap.
+
+    The optimum here is aerodynamic only. A bell sized for near-vacuum is long
+    and heavy and has to fit inside the interstage, and none of that is priced,
+    so this is the size of an assumption rather than performance available for
+    the taking.
+    """
+    try:
+        gamma, tc, mol = chamber_properties(propellant)
+        ambients = p.trajectory.get("ignition_ambient_pa") or []
+        out: list[dict] = []
+        for i, st in enumerate(p.stack):
+            pa = (ambients[i] if i < len(ambients) and ambients[i] == ambients[i]
+                  else (P0 if i == 0 else 0.0))
+            used = eps_ladder_value(i)
+            best_eps, best_thrust = used, -1.0
+            # Wide enough that a near-vacuum optimum is bracketed rather than
+            # clipped: an earlier sweep stopped at 124 and reported the edge of
+            # its own grid as the answer.
+            e = 4.0
+            while e <= 400.0:
+                u = nozzle_performance(
+                    chamber_pressure=st.chamber_pressure_pa, chamber_temp=tc,
+                    expansion_ratio=e, throat_area=1.0, gamma=gamma,
+                    mol_mass=mol, ambient_pressure=pa)
+                if u["thrust"] > best_thrust:
+                    best_eps, best_thrust = e, u["thrust"]
+                e += 1.0
+            got = nozzle_performance(
+                chamber_pressure=st.chamber_pressure_pa, chamber_temp=tc,
+                expansion_ratio=used, throat_area=1.0, gamma=gamma,
+                mol_mass=mol, ambient_pressure=pa)["thrust"]
+            # An optimum at the edge of the sweep is the edge, not an answer.
+            #
+            # Near vacuum there is no finite best expansion ratio: thrust rises
+            # monotonically with area and only nozzle mass stops it. Reporting
+            # 400 there quotes the grid boundary, which is the mistake this
+            # function's own comment was written to avoid and which it made
+            # anyway the first time it ran on a stage lighting at 0.14 kPa.
+            unbounded = best_eps >= 399.0
+            out.append({
+                "stage": i + 1,
+                "ignition_ambient_pa": pa,
+                "expansion_ratio_used": used,
+                "expansion_ratio_optimum": None if unbounded else best_eps,
+                "optimum_is_unbounded": unbounded,
+                "thrust_shortfall_pct": (100.0 * (best_thrust - got)
+                                         / best_thrust if best_thrust > 0
+                                         else 0.0),
+            })
+        return out or None
+    except Exception:  # noqa: BLE001 - a caveat is not a gate
+        return None
+
+
+def eps_ladder_value(stage_index: int) -> float:
+    """The expansion ratio build_stack_n gives a stage at this position."""
+    ladder = [12.0, 30.0, 60.0, 80.0]
+    return ladder[min(int(stage_index), len(ladder) - 1)]
