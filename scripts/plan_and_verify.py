@@ -217,6 +217,38 @@ def _engine_limits() -> tuple[float, float]:
         return 90.0, 25.0
 
 
+class _NoInterstage(Exception):
+    """A vehicle with one stage has nothing between stages.
+
+    A sentinel rather than a bare return, because the check sits inside a long
+    try block and an early exit would skip the reporting that follows it.
+    """
+
+
+def unavailable_finding(check: str, reason: Exception | str) -> dict:
+    """A check that could not be made, recorded where a reader will see it.
+
+    Every one of these blocks printed its reason to stdout and appended
+    nothing, so the finding it would have produced simply vanished from the
+    packet. Disabling cantera cost two engine-thermal verdicts that way: a
+    reader kept fifteen passing checks with no sign that the throat heat flux
+    and cooling closure had never been evaluated.
+
+    An absent finding and a passing one are indistinguishable in a list of
+    findings, which is the whole reason this packet separates a gap in the
+    analysis from a fault in the design. A check that could not run is the
+    first of those and has to say so.
+    """
+    return {
+        "check": check,
+        "passed": False,
+        "detail": (f"this check could not be made: "
+                   f"{type(reason).__name__ + ': ' if isinstance(reason, Exception) else ''}"
+                   f"{reason}. Its absence is a gap in the analysis, not a "
+                   f"vehicle with nothing to answer for"),
+        "severity": "unverified"}
+
+
 def engine_thermal_findings(thermal: dict | None,
                             unavailable: str | None = None,
                             applies: bool = True) -> list[dict]:
@@ -2388,6 +2420,21 @@ def main() -> int:
                                  radius_m=flight_r, wall_m=_t_m,
                                  youngs_pa=skin_e_pa, lengths_m=_is_len)
 
+                # A single-stage vehicle has no interstage, and that is not a
+                # gap in the analysis.
+                #
+                # With no dry sections the min() below raised, the except
+                # printed "dry structure check unavailable" to stdout, and the
+                # finding vanished. Every single-stage packet has been missing
+                # this check with no record of it -- invisible until the
+                # unavailable-finding helper made the swallowed failure show up
+                # in the artifact, where it read as a tooling problem rather
+                # than a vehicle with nothing to interstage.
+                if not _dry_secs:
+                    raise _NoInterstage(
+                        f"a {len(p.stack)}-stage vehicle has no interstage to "
+                        f"check")
+
                 # Bending at each interstage's own station, not zero and not the
                 # peak. The moment curve is steepest around the interstages and
                 # taking either extreme would be wrong in a knowable direction.
@@ -2452,8 +2499,19 @@ def main() -> int:
                         f"governed by the {min(_dry_secs, key=lambda s: s.margin).governs} "
                         f"mode"),
                     "severity": "pass" if not _dry_bad else "fail"})
+            except _NoInterstage as _none_exc:
+                # Not applicable rather than unavailable, the same distinction
+                # a solid gets for slosh and ullage.
+                _assembly_findings.append({
+                    "check": "interstage buckling, unpressurised",
+                    "passed": True,
+                    "detail": (f"{_none_exc}, so there is no dry unpressurised "
+                               f"section between stages to buckle"),
+                    "severity": "pass"})
             except Exception as _exc:  # noqa: BLE001
                 print(f"dry structure check unavailable: {_exc}", flush=True)
+                _assembly_findings.append(unavailable_finding(
+                    "interstage buckling, unpressurised", _exc))
 
             # First elastic bending mode of the stack, flying free. The
             # component table reports a frequency per part from a modal run on
@@ -3027,6 +3085,8 @@ def main() -> int:
                     "severity": "pass" if not _nz_bad else "fail"})
         except Exception as exc:  # noqa: BLE001
             print(f"nozzle ambient check unavailable: {exc}", flush=True)
+            _assembly_findings.append(unavailable_finding(
+                "nozzle sized for its ignition ambient", exc))
 
         L.append("\n## Stability\n")
         L.append("| quantity | value |")
@@ -3829,6 +3889,8 @@ def main() -> int:
                 "severity": "pass" if _survives else "fail"})
     except Exception as _texc:  # noqa: BLE001
         print(f"skin survival check unavailable: {_texc}", flush=True)
+        _assembly_findings.append(unavailable_finding(
+            "skin survives its own peak temperature", _texc))
 
     # Does the payload survive the ride it is being sold?
     #
@@ -3946,6 +4008,8 @@ def main() -> int:
                 "severity": "pass" if _fl_ok else "fail"})
     except Exception as _fexc:  # noqa: BLE001
         print(f"fin flutter check unavailable: {_fexc}", flush=True)
+        _assembly_findings.append(unavailable_finding(
+            "fin thickness clears flutter", _fexc))
 
     # Was the architecture chosen using numbers that describe the vehicle?
     #
@@ -4045,6 +4109,8 @@ def main() -> int:
                 "severity": "pass" if _stable else "fail"})
     except Exception as _aexc:  # noqa: BLE001
         print(f"architecture stability check unavailable: {_aexc}", flush=True)
+        _assembly_findings.append(unavailable_finding(
+            "architecture holds at its own structural coefficient", _aexc))
 
     # Does the engine survive its own heat? Computed since the thermal section
     # was written, printed in a table, and never once judged.

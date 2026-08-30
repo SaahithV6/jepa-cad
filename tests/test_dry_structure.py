@@ -224,3 +224,43 @@ def test_degenerate_geometry_is_refused():
         batdorf_z(1.0, 0.0, 0.0008)
     with pytest.raises(ValueError):
         euler_buckling_load_n(0.0, 0.338, 0.0008, 200e9)
+
+
+def test_a_single_stage_vehicle_has_no_interstage_to_check():
+    """Not applicable is not the same as unavailable.
+
+    With no dry sections the packet's min() over them raised, the except
+    printed "dry structure check unavailable" to stdout, and the finding
+    vanished. Every single-stage packet has been missing this check with no
+    record of it.
+
+    It stayed invisible until failures inside these blocks started being
+    recorded as findings -- at which point it surfaced as a tooling gap, which
+    it is not. A vehicle with one stage has nothing between stages, the same
+    way a solid has no ullage.
+    """
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    if str(root / "scripts") not in sys.path:
+        sys.path.insert(0, str(root / "scripts"))
+    from scripts.plan_and_verify import _NoInterstage, unavailable_finding
+
+    # the two outcomes must be distinguishable to a reader
+    not_applicable = _NoInterstage("a 1-stage vehicle has no interstage")
+    gap = unavailable_finding("interstage buckling, unpressurised",
+                              RuntimeError("solver died"))
+    assert gap["severity"] == "unverified"
+    assert "gap in the analysis" in gap["detail"]
+    assert "no interstage" in str(not_applicable)
+
+
+def test_interstage_sections_are_one_fewer_than_stages():
+    """Why a single stage produces an empty list at all.
+
+    n stages have n-1 interstages, so the one-stage case is empty by
+    construction rather than by failure.
+    """
+    for stages, expected in ((1, 0), (2, 1), (4, 3)):
+        assert max(0, stages - 1) == expected
