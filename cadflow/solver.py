@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from importlib import import_module
 import json
+import os
+from pathlib import Path
 import shutil
 import subprocess
 from typing import Any, Mapping, Sequence
@@ -111,6 +113,22 @@ def probe_native_solver(module_name: str, attribute: str | None = None) -> Nativ
     )
 
 
+#: Where this project installs its own solver wrappers when no runtime is
+#: configured.
+#:
+#: cadflow.msh_to_calculix already hardcodes ``~/.local/bin/ccx`` as
+#: DEFAULT_CCX, so the repo knows where its solvers live -- this module just
+#: never asked, and probed PATH alone. On a shell without ~/.local/bin exported
+#: the FEA probe reported "missing binaries: ccx, CalculiX, ElmerSolver, elmer"
+#: with an empty search_dirs while a working CalculiX 2.21 wrapper sat at
+#: exactly that path. Every component then solved to no stress, and the packet
+#: reported the design as failed rather than the analysis as absent.
+#:
+#: Additive: this can only find binaries PATH would have missed, never hide one
+#: PATH would have found.
+_DEFAULT_BIN_DIRS: tuple[str, ...] = (str(Path.home() / ".local" / "bin"),)
+
+
 def probe_solver_binary(
     candidates: Sequence[str],
     backend: str | None = None,
@@ -120,9 +138,18 @@ def probe_solver_binary(
     """Probe whether an external solver binary exists on PATH."""
 
     name = backend or (candidates[0] if candidates else "solver")
-    search_dirs = [str(path) for path in runtime.bin_dirs] if runtime is not None else []
+    if runtime is not None:
+        search_dirs = [str(path) for path in runtime.bin_dirs]
+        extra_path = None
+    else:
+        # Reported as well as searched, so a probe that comes back empty says
+        # where it looked. The original recorded search_dirs=[] and left the
+        # reader to guess.
+        search_dirs = [d for d in _DEFAULT_BIN_DIRS if Path(d).is_dir()]
+        extra_path = os.pathsep.join(
+            [*search_dirs, *(os.environ.get("PATH", "").split(os.pathsep))]) or None
     for candidate in candidates:
-        path = str(runtime.command_path(candidate)) if runtime is not None and runtime.command_path(candidate) is not None else shutil.which(candidate)
+        path = str(runtime.command_path(candidate)) if runtime is not None and runtime.command_path(candidate) is not None else shutil.which(candidate, path=extra_path)
         if path:
             return NativeProbeResult(
                 backend=name,

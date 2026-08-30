@@ -201,6 +201,28 @@ ALUMINIUM_SERVICE_K = 450.0
 #: while mass falls -- but it is a design finding and belongs in the packet.
 PAYLOAD_G_LIMIT = 10.0
 
+def was_not_analysed(result: dict) -> bool:
+    """Did this component go unchecked, as opposed to checked and failed?
+
+    The distinction decides whether the packet reports a fault in the design or
+    a gap in the analysis, and it is the difference between telling a reader
+    their rocket is broken and telling them their solver is not installed.
+
+    What separates the two is that no stress came back and nothing raised. A
+    part that genuinely fails on strength always has numbers to fail with, so
+    silence is never a verdict.
+
+    This used to require ``mesh_was_hull``, which recognised only the cause
+    that happened to be visible when it was written. Running with the CalculiX
+    wrapper off PATH produces the same silence from a different cause, and
+    every component was then counted as a design failure.
+    """
+    return (not result.get("passed")
+            and result.get("stress_dist") is None
+            and result.get("shell_von_mises_mpa") is None
+            and not result.get("error"))
+
+
 PAYLOAD_G_CHECK = "payload survives peak axial acceleration"
 
 
@@ -2749,10 +2771,24 @@ def main() -> int:
     # This packet already learned that a boolean cannot carry three outcomes
     # and gave the assembly findings VERIFIED, FAILED and INCOMPLETE. The
     # component path kept pass/fail, so the same lesson had to be learned twice.
-    _components_unanalysed = [r for r in results
-                              if not r["passed"] and r.get("mesh_was_hull")
-                              and r.get("stress_dist") is None
-                              and not r.get("error")]
+    # The predicate was narrower than the principle above it.
+    #
+    # It required mesh_was_hull, so it recognised exactly one way for a part to
+    # go unanalysed: the hull fallback, which is the way that happened to be
+    # visible when this was written. Any other silent no-result still counted
+    # as a design failure. Running with the CalculiX wrapper off PATH produced
+    # the demonstration -- the FEA probe reported "missing binaries: ccx,
+    # CalculiX, ElmerSolver, elmer", no component got a stress, and the packet
+    # answered "All 6 coupons passed: False. Overall: FAILED" with error null
+    # on every part. That is a missing tool being reported as a broken rocket,
+    # which is the overclaim this project exists to prevent, and it is worse
+    # than the hull case because nothing anywhere named the cause.
+    #
+    # What actually distinguishes "not checked" from "checked and failed" is
+    # that no stress came back and nothing raised. A part that genuinely fails
+    # on strength always has numbers to fail with. The hull is now one reason
+    # among several rather than the definition.
+    _components_unanalysed = [r for r in results if was_not_analysed(r)]
     _components_failed = [r for r in results
                           if not r["passed"] and r not in _components_unanalysed]
     _components_ok = not _components_failed
@@ -2902,14 +2938,24 @@ def main() -> int:
         print(f"margin audit unavailable: {_mexc}", flush=True)
 
     for _r in _components_unanalysed:
+        # Name the actual reason. The text was hardcoded to the hull case, so
+        # once the predicate covered more than one way to go unanalysed it
+        # would have reported a convex hull for a part whose mesh was fine and
+        # whose solver was simply absent -- a confident wrong cause, which is
+        # harder to act on than no cause.
         _assembly_findings.append({
             "check": f"component analysed: {_r['name']}",
             "passed": False,
             "detail": (
-                f"the mesh degraded to a convex hull, so no stress was solved "
-                f"for the part as drawn. This is not a failed check -- it is an "
-                f"absent one, and the distinction decides whether the verdict "
-                f"above is a fault in the design or a gap in the analysis"),
+                (f"the mesh degraded to a convex hull, so no stress was solved "
+                 f"for the part as drawn"
+                 if _r.get("mesh_was_hull") else
+                 f"no stress was solved for this part and nothing reported an "
+                 f"error, which is what an unavailable FEA backend looks like "
+                 f"from here -- check that the CalculiX wrapper is on PATH")
+                + f". This is not a failed check -- it is an absent one, and "
+                  f"the distinction decides whether the verdict above is a "
+                  f"fault in the design or a gap in the analysis"),
             "severity": "unverified"})
 
     _assembly_fails = [f for f in _assembly_findings if f["severity"] == "fail"]
