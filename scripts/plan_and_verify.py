@@ -3792,26 +3792,43 @@ def main() -> int:
                 f"({_fl_tc:.3f} of root chord) in {skin_material} to clear "
                 f"flutter by {_FL_MARGIN:.2f}.\n")
             L.append(
-                f"This is stated as a requirement rather than a margin because "
-                f"fin thickness is not a designed quantity here: span and chord "
-                f"come from static margin and thickness is a constant carried "
-                f"at coupon scale. Flutter speed goes as the 3/2 power of "
+                f"Span and chord come from static margin; thickness is 2% of "
+                f"span with a 3 mm floor, which is what build_assembly draws "
+                f"and weighs. Flutter speed goes as the 3/2 power of "
                 f"thickness ratio and only as the square root of shear modulus, "
                 f"so this is a geometry requirement and no alloy substitution "
                 f"answers it. Below the boundary a fin does not deflect more, "
                 f"it departs.\n")
+            # Compare against the thickness the flight fin actually has.
+            #
+            # This reported "unverified" and said the program does not size
+            # flight fin thickness. It does: build_assembly draws every fin at
+            # 2% of exposed span with a 3 mm floor, and weighs them -- 151 kg
+            # apiece on the 21 t vehicle. The rule was written inline there, so
+            # a check asking how thick the flight fin is had nowhere to look,
+            # and I read the coupon constant instead and concluded the quantity
+            # was undesigned. A check that cannot see what it is checking
+            # reports an open question where there is a real answer.
+            from cadflow.assembly import fin_thickness_m as _fin_t
+
+            _fl_t_built = _fin_t(fins["span_m"])
+            _fl_ok = _fl_t_built >= _fl_t_min
             _assembly_findings.append({
-                "check": "fin thickness is established against flutter",
-                "passed": False,
+                "check": "fin thickness clears flutter",
+                "passed": bool(_fl_ok),
                 "detail": (
-                    f"the fin must be at least {_fl_t_min*1000:.1f} mm thick "
-                    f"({_fl_tc:.3f} of root chord) to clear flutter by "
+                    f"the flight fin is {_fl_t_built*1000:.1f} mm thick at 2% "
+                    f"of its {fins['span_m']*1000:.0f} mm span, against the "
+                    f"{_fl_t_min*1000:.1f} mm ({_fl_tc:.3f} of root chord) the "
+                    f"NACA TN 4197 boundary requires to clear flutter by "
                     f"{_FL_MARGIN:.2f} at {_fl_v:.0f} m/s and "
-                    f"{_fl_p/1000:.1f} kPa, and this program does not size "
-                    f"flight fin thickness -- the value it carries is a "
-                    f"constant at coupon scale. The requirement is computed; "
-                    f"whether the built fin meets it is not established here"),
-                "severity": "unverified"})
+                    f"{_fl_p/1000:.1f} kPa"
+                    + ("" if _fl_ok else
+                       f" -- {1000*(_fl_t_min-_fl_t_built):.1f} mm short. "
+                       f"Flutter speed goes as the 3/2 power of thickness "
+                       f"ratio and only the square root of shear modulus, so "
+                       f"no alloy substitution answers this")),
+                "severity": "pass" if _fl_ok else "fail"})
     except Exception as _fexc:  # noqa: BLE001
         print(f"fin flutter check unavailable: {_fexc}", flush=True)
 

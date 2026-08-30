@@ -223,7 +223,7 @@ def build_vehicle(stages, payload_kg: float, body_radius_m: float,
 
         span = float(fin_span_m) * scale
         chord = float(fin_root_chord_m) * scale
-        thickness = max(3.0, 0.02 * span)
+        thickness = fin_thickness_mm(span)
         for k in range(int(n_fins)):
             planform = fin_planform(span, chord)
             fin = b.extrude_profile(planform, thickness)
@@ -239,6 +239,32 @@ def build_vehicle(stages, payload_kg: float, body_radius_m: float,
 
     asm.total_length_mm = z
     return asm
+
+
+#: Fin thickness as a fraction of exposed span, and the floor beneath it.
+#:
+#: A proportion rather than a stress result: a fin is sized for stiffness and
+#: handling long before its bending stress matters, and 2% of span with a 3 mm
+#: floor is the usual sounding-rocket proportion.
+#:
+#: Named here because the flutter check needs the same number. It was written
+#: inline in build_assembly, so a check asking "how thick is the flight fin"
+#: had nowhere to look and reported the thickness as an undesigned quantity --
+#: while the assembly had been drawing and weighing 151 kg fins from this rule
+#: the whole time.
+FIN_THICKNESS_FRACTION = 0.02
+FIN_THICKNESS_FLOOR_MM = 3.0
+
+
+def fin_thickness_mm(span_mm: float) -> float:
+    """Thickness of a fin of the given exposed span, millimetres."""
+    return max(FIN_THICKNESS_FLOOR_MM,
+               FIN_THICKNESS_FRACTION * float(span_mm))
+
+
+def fin_thickness_m(span_m: float) -> float:
+    """Same rule in metres, for callers working in SI."""
+    return fin_thickness_mm(float(span_m) * 1000.0) / 1000.0
 
 
 def fuse_assembly(assembly: VehicleAssembly, backend=None):

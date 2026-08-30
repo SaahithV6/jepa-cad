@@ -184,3 +184,48 @@ def test_a_margin_between_one_and_the_requirement_is_not_a_pass():
     assert 1.0 <= r.margin < REQUIRED_MARGIN
     assert r.safe is False, "a margin inside the requirement must not read safe"
     assert "not a pass" in r.note
+
+
+def test_the_flight_fin_thickness_is_a_designed_quantity():
+    """It is 2% of exposed span with a 3 mm floor, and it is weighed.
+
+    The packet reported this as unverified and said the program does not size
+    flight fin thickness. build_assembly had been drawing every fin at this
+    rule and weighing them -- 151 kg apiece on the 21 t vehicle -- while the
+    rule sat inline where no check could read it. Naming it is what let the
+    flutter check compare against the fin that exists rather than declare the
+    question open.
+    """
+    from cadflow.assembly import (FIN_THICKNESS_FLOOR_MM,
+                                  FIN_THICKNESS_FRACTION, fin_thickness_m,
+                                  fin_thickness_mm)
+
+    assert fin_thickness_mm(1569.8) == pytest.approx(31.396)
+    assert fin_thickness_mm(50.0) == FIN_THICKNESS_FLOOR_MM
+    assert FIN_THICKNESS_FRACTION == 0.02
+    # the SI wrapper must agree with the millimetre one
+    assert fin_thickness_m(1.5698) == pytest.approx(0.031396)
+
+
+def test_the_built_fin_clears_flutter_on_the_vehicles_designed_here():
+    """The comparison the packet now makes, on real geometry.
+
+    2% of span grows faster with vehicle size than the flutter requirement
+    does, so a bigger vehicle is not in more danger -- which is worth pinning,
+    because the opposite would mean the rule stops working exactly where the
+    dynamic pressure is highest.
+    """
+    from cadflow.assembly import fin_thickness_m
+
+    for span_m, root_chord_m, speed in ((1.5698, 1.5178, 758.0),
+                                        (1.1066, 1.1719, 712.0)):
+        built = fin_thickness_m(span_m)
+        needed = minimum_thickness_m(
+            span_m=span_m, root_chord_m=root_chord_m,
+            tip_chord_m=root_chord_m * 0.5,
+            shear_modulus_pa=shear_modulus_pa(218e9, 0.3),
+            flown_speed_ms=speed, ambient_pressure_pa=30_200.0,
+            temperature_k=224.0)
+        assert built >= needed, (
+            f"a {span_m*1000:.0f} mm span fin is built {built*1000:.1f} mm "
+            f"thick and needs {needed*1000:.1f} mm")
