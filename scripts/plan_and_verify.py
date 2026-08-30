@@ -308,6 +308,78 @@ def engine_thermal_findings(thermal: dict | None) -> list[dict]:
     return out
 
 
+#: The jet-stream band as a printable string, from the model that owns it.
+JET_BAND_KM = "9 to 14"
+
+WIND_CHECK = "design incidence covers the wind at max-Q"
+
+
+def wind_incidence_finding(vehicle_ms: float, altitude_m: float,
+                           assumed_alpha_rad: float,
+                           site_wind_ms: float | None) -> dict | None:
+    """Does the assumed angle of attack cover what a wind actually imposes?
+
+    DESIGN_ALPHA_RAD is five degrees and says of itself that it is a stated
+    assumption. It is also what sets the normal force on the nose and fins, the
+    bending moment through the vehicle, and the gimbal angle needed to trim --
+    so if the real incidence is larger, all of those are understated together
+    and in the same proportion.
+
+    A climbing vehicle in a crosswind flies at atan(W/V) whatever its guidance
+    intends, and the worst winds sit between 9 and 14 km, which is where these
+    vehicles reach max-Q. At 597 m/s in a 75 m/s wind that is 7.2 degrees, so
+    the loads are about 40% larger than the assumption allows.
+
+    Three outcomes, for the same reason the payload-g check has three: the
+    default design wind is a mid-latitude convention, not a measurement of the
+    launch site, so exceeding it is a question rather than a defect until
+    somebody says where the vehicle is flying from.
+    """
+    from cadflow.wind_loads import DESIGN_WIND_MS, incidence_at_max_q, \
+        required_wind_for
+
+    if vehicle_ms <= 0:
+        return None
+    wind = DESIGN_WIND_MS if site_wind_ms is None else float(site_wind_ms)
+    r = incidence_at_max_q(vehicle_ms=vehicle_ms, altitude_m=altitude_m,
+                           assumed_alpha_rad=assumed_alpha_rad, wind_ms=wind)
+    covers = required_wind_for(assumed_alpha_rad, vehicle_ms)
+    where = (" in the jet-stream band, where that wind is expected"
+             if r.in_jet_stream else
+             f" outside the {JET_BAND_KM} km band where that wind is expected")
+
+    if r.covered:
+        return {
+            "check": WIND_CHECK, "passed": True,
+            "detail": (
+                f"the design incidence of {r.assumed_alpha_deg:.1f} deg covers "
+                f"{covers:.0f} m/s of crosswind at the {vehicle_ms:.0f} m/s "
+                f"flown at max-Q, against the {wind:.0f} m/s assumed here"
+                + where),
+            "severity": "pass"}
+
+    detail = (
+        f"a {wind:.0f} m/s crosswind at the {vehicle_ms:.0f} m/s flown at "
+        f"max-Q ({altitude_m/1000:.1f} km) puts {r.alpha_deg:.1f} deg of "
+        f"incidence on the vehicle, against the {r.assumed_alpha_deg:.1f} deg "
+        f"the loads were sized at{where}. Normal force goes as incidence, so "
+        f"fin load, body bending and trim gimbal are all about "
+        f"{r.load_ratio:.2f}x what this packet reports. The assumed angle "
+        f"covers a {covers:.0f} m/s wind")
+    if site_wind_ms is None:
+        return {
+            "check": WIND_CHECK, "passed": False,
+            "detail": (
+                detail + f". Reported as open rather than failed because "
+                f"{wind:.0f} m/s is a mid-latitude convention and not a "
+                f"measurement of this launch site -- pass --design-wind-ms to "
+                f"settle it"),
+            "severity": "unverified"}
+    return {"check": WIND_CHECK, "passed": False,
+            "detail": detail + ", which is less than the site wind given",
+            "severity": "fail"}
+
+
 def was_not_analysed(result: dict) -> bool:
     """Did this component go unchecked, as opposed to checked and failed?
 
@@ -521,6 +593,15 @@ def main() -> int:
     # would be asserting something it was never told. Left unset, exceeding the
     # generic level is reported as unverified -- the missing input, not a
     # defect -- and supplying it here is what resolves the question either way.
+    # The site's design wind, if the caller knows it.
+    #
+    # Same shape as --payload-qual-g: the default is a mid-latitude convention
+    # and not a measurement of anywhere, so exceeding it reads as unverified
+    # until somebody names the site.
+    ap.add_argument("--design-wind-ms", type=float, default=None,
+                    help="design crosswind at max-Q altitude, m/s. Without it "
+                         "a vehicle whose incidence exceeds the conventional "
+                         "figure reads as unverified rather than failed.")
     ap.add_argument("--payload-qual-g", type=float, default=None,
                     help="axial acceleration this payload is qualified to, in "
                          "g. Without it a vehicle above the generic "
@@ -3604,6 +3685,14 @@ def main() -> int:
     # Does the engine survive its own heat? Computed since the thermal section
     # was written, printed in a table, and never once judged.
     _assembly_findings.extend(engine_thermal_findings(thermal))
+
+    # What the wind does to the incidence the loads were sized at.
+    _w_finding = wind_incidence_finding(
+        float(p.trajectory.get("max_q_velocity_ms") or 0.0),
+        float(p.trajectory.get("max_q_altitude_m") or 0.0),
+        DESIGN_ALPHA_RAD, getattr(args, "design_wind_ms", None))
+    if _w_finding is not None:
+        _assembly_findings.append(_w_finding)
 
     _g_finding = payload_g_finding(
         float(p.trajectory.get("max_axial_g") or 0.0),
