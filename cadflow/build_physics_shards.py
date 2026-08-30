@@ -63,17 +63,17 @@ def _fixed_width_floats(segment: str, width: int = 12) -> list[float]:
 
 
 def _von_mises(v: list[float]) -> float:
-    sxx, syy, szz, sxy, syz, szx = v[:6]
-    return math.sqrt(
-        0.5
-        * (
-            (sxx - syy) ** 2
-            + (syy - szz) ** 2
-            + (szz - sxx) ** 2
-            + 6.0 * (sxy**2 + syz**2 + szx**2)
-        )
-    )
+    """Von Mises from a list, delegating to the one implementation of it.
 
+    This was a second copy of the formula. It agreed exactly with the other
+    one, which is precisely what the two FRD readers in these same modules did
+    until one of them stopped -- and that divergence cost 95% of the stress
+    nodes on the packet's critical path.
+    """
+    from cadflow.msh_to_calculix import von_mises
+
+    sxx, syy, szz, sxy, syz, szx = v[:6]
+    return von_mises(sxx, syy, szz, sxy, syz, szx)
 
 def parse_frd_fields(frd_path: Path) -> dict[int, dict[str, Any]] | None:
     """Return ``{node_id: {"coord": (x,y,z), "disp": (..), "stress": (..)}}``.

@@ -651,7 +651,16 @@ def convert_and_run_case(
     return setup, result
 
 
-def _von_mises(sxx: float, syy: float, szz: float, sxy: float, syz: float, szx: float) -> float:
+def von_mises(sxx: float, syy: float, szz: float, sxy: float, syz: float,
+              szx: float) -> float:
+    """Von Mises equivalent stress from the six tensor components.
+
+    The canonical one. build_physics_shards had an identical copy taking a
+    list, which is how the FRD readers in these same two modules came to
+    disagree without anyone noticing -- they were identical until one was
+    changed. Provably equal over random tensors is a property of today, not a
+    guarantee, so there is one implementation.
+    """
     return math.sqrt(
         0.5
         * (
@@ -661,6 +670,12 @@ def _von_mises(sxx: float, syy: float, szz: float, sxy: float, syz: float, szx: 
             + 6.0 * (sxy**2 + syz**2 + szx**2)
         )
     )
+
+
+def _von_mises(sxx: float, syy: float, szz: float, sxy: float, syz: float,
+               szx: float) -> float:
+    """Internal alias kept for existing call sites."""
+    return von_mises(sxx, syy, szz, sxy, syz, szx)
 
 
 def parse_frd_summary(frd_file: Path | str, *, min_bytes: int = 100_000) -> FRDSummary | None:

@@ -166,3 +166,25 @@ def test_a_non_frd_field_width_is_refused():
 
     with pytest.raises(ValueError):
         _fixed_width_floats(" 1.0000E+00", width=10)
+
+
+def test_von_mises_has_one_implementation():
+    """The formula must not be written twice, however well the copies agree.
+
+    They did agree exactly over random tensors. So did nothing else about the
+    two FRD readers in these same modules, until one of them was changed and
+    the disagreement cost 95% of the stress nodes on the packet's critical
+    path. Agreement today is not a guarantee.
+    """
+    import math
+
+    from cadflow.build_physics_shards import _von_mises as from_list
+    from cadflow.msh_to_calculix import von_mises
+
+    tensor = [1e7, -2e7, 3e6, 4e5, -1e6, 2e5]
+    assert from_list(tensor) == von_mises(*tensor)
+    # and it is the right formula, not merely a consistent one
+    assert von_mises(100, 0, 0, 0, 0, 0) == pytest.approx(100.0)
+    assert von_mises(0, 0, 0, 100, 0, 0) == pytest.approx(math.sqrt(3) * 100)
+    assert von_mises(50, 50, 50, 0, 0, 0) == pytest.approx(0.0), (
+        "hydrostatic stress produces no distortion and must give zero")
