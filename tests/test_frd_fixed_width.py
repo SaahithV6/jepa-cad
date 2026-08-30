@@ -123,3 +123,46 @@ def test_a_real_frd_reads_its_whole_mesh():
         f"only {summary.node_count} nodes read from {real[0].name}; the "
         f"whitespace split used to keep a small fraction of them")
     assert summary.max_von_mises_mpa > 0.0
+
+
+def test_there_is_one_reader_for_this_format():
+    """The shard builder must not carry its own copy again.
+
+    It had the correct fixed-width implementation while the summary path split
+    on whitespace, so the repository held two readers of one format and the
+    wrong one fed every structural verdict the packet made. Delegation is what
+    stops that recurring.
+    """
+    from cadflow.build_physics_shards import _fixed_width_floats
+    from cadflow.msh_to_calculix import frd_fixed_width_floats
+
+    body = " 1.31234E-06 1.11235E-07-1.36792E-07"
+    assert _fixed_width_floats(body) == frd_fixed_width_floats(
+        body, strict=False)
+
+
+def test_the_shard_builder_keeps_its_leniency():
+    """Its semantics were not changed by the consolidation.
+
+    It drops incomplete nodes anyway, so a malformed field there is not a
+    silent loss the way it was on the summary path.
+    """
+    from cadflow.build_physics_shards import _fixed_width_floats
+
+    assert _fixed_width_floats(" 1.0000E+00 NOTANUMBER") == [1.0]
+
+
+def test_the_summary_path_is_strict():
+    """Strictness is what lets unreadable lines be counted rather than lost."""
+    from cadflow.msh_to_calculix import frd_fixed_width_floats
+
+    with pytest.raises(ValueError):
+        frd_fixed_width_floats(" 1.0000E+00 NOTANUMBER", strict=True)
+
+
+def test_a_non_frd_field_width_is_refused():
+    """The width is a property of the format, not a caller's choice."""
+    from cadflow.build_physics_shards import _fixed_width_floats
+
+    with pytest.raises(ValueError):
+        _fixed_width_floats(" 1.0000E+00", width=10)

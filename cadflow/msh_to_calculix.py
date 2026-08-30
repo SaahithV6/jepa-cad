@@ -84,16 +84,39 @@ class FRDSummary:
 _FRD_FIELD_W = 12
 
 
-def _frd_values(body: str) -> list[float]:
-    """Values from one FRD result line, read as fixed-width fields."""
-    body = body.rstrip("\n")
+def frd_fixed_width_floats(segment: str, *, strict: bool = True) -> list[float]:
+    """Values from one FRD result line, read as fixed-width fields.
+
+    The canonical reader for this format. cadflow.build_physics_shards had its
+    own correct copy while this module split on whitespace, so the repository
+    held two readers of one format and the wrong one fed every structural
+    verdict in the packet. One implementation now, with the leniency the shard
+    builder relied on kept as a flag rather than as a second function.
+
+    ``strict`` raises on a field that will not parse, which is what lets the
+    summary count unreadable lines instead of quietly covering less of the
+    mesh. The shard builder passes strict=False because it drops incomplete
+    nodes anyway and a malformed field there is not a silent loss.
+    """
+    segment = segment.rstrip("\n")
     out: list[float] = []
-    for i in range(0, len(body), _FRD_FIELD_W):
-        chunk = body[i:i + _FRD_FIELD_W]
-        if not chunk.strip():
+    for i in range(0, len(segment), _FRD_FIELD_W):
+        chunk = segment[i:i + _FRD_FIELD_W].strip()
+        if not chunk:
             continue
-        out.append(float(chunk))
+        if strict:
+            out.append(float(chunk))
+        else:
+            try:
+                out.append(float(chunk))
+            except ValueError:
+                continue
     return out
+
+
+def _frd_values(body: str) -> list[float]:
+    """Strict fixed-width read, for the summary path."""
+    return frd_fixed_width_floats(body, strict=True)
 
 
 _RUN_ID_RE = re.compile(r"/runs/([0-9a-f]{8,})/")

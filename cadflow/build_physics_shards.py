@@ -48,18 +48,18 @@ DEFAULT_NUM_POINTS = 2048
 # FRD (FEA) fixed-width parsing
 # --------------------------------------------------------------------------- #
 def _fixed_width_floats(segment: str, width: int = 12) -> list[float]:
-    out: list[float] = []
-    i = 0
-    n = len(segment)
-    while i + 1 < n:
-        tok = segment[i : i + width].strip()
-        if tok:
-            try:
-                out.append(float(tok))
-            except ValueError:
-                pass
-        i += width
-    return out
+    """Kept as a name, delegating to the one reader that owns this format.
+
+    This module had the correct fixed-width implementation while
+    msh_to_calculix split the same lines on whitespace and lost 95% of the
+    stress nodes. Two readers of one format, one of them wrong, is how that
+    lasted, so there is one now.
+    """
+    from cadflow.msh_to_calculix import frd_fixed_width_floats
+
+    if width != 12:
+        raise ValueError(f"FRD fields are 12 characters, not {width}")
+    return frd_fixed_width_floats(segment, strict=False)
 
 
 def _von_mises(v: list[float]) -> float:
