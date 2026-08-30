@@ -83,6 +83,8 @@ def integrate_stack(
     v, fpa, h, x = 1e-3, math.pi / 2.0, 0.0, 0.0
     t = 0.0
     max_q = 0.0
+    max_q_alt = 0.0
+    max_q_v = 0.0
     # Peak axial acceleration per stage, not one global figure. The global peak
     # happens at final burnout when the vehicle is lightest, by which point the
     # lower stages have separated -- sizing stage 1 for it would be sizing it
@@ -130,7 +132,17 @@ def integrate_stack(
 
         v_safe = max(v, 1e-3)
         drag = 0.5 * rho * v_safe * v_safe * cd * ref_area_m2
-        max_q = max(max_q, 0.5 * rho * v_safe * v_safe)
+        # Record the condition at max-Q, not only its magnitude.
+        #
+        # Dynamic pressure alone cannot answer an aeroelastic question: fin
+        # flutter speed depends on the ambient pressure and the speed of sound
+        # where the vehicle is, so 88 kPa at 8 km and 88 kPa at 20 km are
+        # different problems. max_skin_temp already kept its altitude for the
+        # same reason; max_q did not, and nothing downstream could ask where it
+        # happened.
+        _q = 0.5 * rho * v_safe * v_safe
+        if _q > max_q:
+            max_q, max_q_alt, max_q_v = _q, h, v_safe
 
         if _skin_temperature is not None and rho > 1e-6 and v > 50.0:
             _, _, t_amb = atmosphere(h)
@@ -225,6 +237,8 @@ def integrate_stack(
         "apogee_m": apogee_m,
         "downrange_m": x,
         "max_q_pa": max_q,
+        "max_q_altitude_m": max_q_alt,
+        "max_q_velocity_ms": max_q_v,
         "burnout_s": t,
         "v_final": v,
         "separations": sep_times,

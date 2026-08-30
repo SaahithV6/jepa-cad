@@ -3464,6 +3464,80 @@ def main() -> int:
     # Written as a function rather than inline because a check that can only be
     # exercised by running a twenty-minute packet is a check nobody will test
     # at its boundaries, and the boundaries are the whole content here.
+    # Fin flutter: the failure mode that destroys a fin nothing is wrong with.
+    #
+    # Every other structural check here asks whether a part carries its load.
+    # Flutter does not care about load -- above a critical airspeed the fin's
+    # bending and torsion modes couple through the airflow and it departs in
+    # under a second, however good its stress margins are.
+    #
+    # physics_targets has declared flutter_margin as a training target with
+    # bounds 1.15 to 2.0 and one of the heaviest conditioning weights in the
+    # table since before this packet existed, and nothing ever computed it: the
+    # corpus values come from hashing a part fingerprint. The packet analysed
+    # fin stress and fin modes and then called modal analysis "the quantity a
+    # flutter assessment starts from", which is where it stopped.
+    #
+    # Reported as a required thickness rather than a margin because this
+    # program sizes fin span and chord for static margin and never sizes fin
+    # thickness at all -- the value in the component specs is a constant at
+    # coupon scale, on a body a tenth the diameter of the real one. A margin
+    # computed from that would describe a part that is not on the vehicle, so
+    # the criterion is inverted into the number the design is missing.
+    try:
+        from cadflow.fin_flutter import (REQUIRED_MARGIN as _FL_MARGIN,
+                                         minimum_thickness_m, shear_modulus_pa)
+        from generate_propulsion_trajectory_corpus import atmosphere as _atm
+
+        _fl_alt = float(p.trajectory.get("max_q_altitude_m") or 0.0)
+        _fl_v = float(p.trajectory.get("max_q_velocity_ms") or 0.0)
+        _, _fl_p, _fl_t = _atm(_fl_alt)
+        # skin_e_pa / skin_nu, which the FEA decks already use, rather than
+        # reading fields off the material record: SpaceMaterial carries
+        # youngs_modulus_gpa and no Poisson ratio at all, so asking it for one
+        # raises instead of quietly substituting a default.
+        _fl_g = shear_modulus_pa(float(skin_e_pa), float(skin_nu))
+        if _fl_v > 0 and fins.get("span_m", 0.0) > 0:
+            _fl_t_min = minimum_thickness_m(
+                span_m=fins["span_m"], root_chord_m=fins["root_chord_m"],
+                tip_chord_m=fins["tip_chord_m"], shear_modulus_pa=_fl_g,
+                flown_speed_ms=_fl_v, ambient_pressure_pa=_fl_p,
+                temperature_k=_fl_t)
+            _fl_tc = _fl_t_min / max(1e-9, fins["root_chord_m"])
+            L.append("\n## Fin flutter\n")
+            L.append(
+                f"At max-Q the vehicle is doing **{_fl_v:.0f} m/s** at "
+                f"{_fl_alt/1000:.1f} km, where ambient is {_fl_p/1000:.1f} kPa. "
+                f"For the {fins['span_m']*1000:.0f} mm span by "
+                f"{fins['root_chord_m']*1000:.0f} mm root chord fin that static "
+                f"margin sized, the NACA TN 4197 boundary requires a thickness "
+                f"of at least **{_fl_t_min*1000:.1f} mm** "
+                f"({_fl_tc:.3f} of root chord) in {skin_material} to clear "
+                f"flutter by {_FL_MARGIN:.2f}.\n")
+            L.append(
+                f"This is stated as a requirement rather than a margin because "
+                f"fin thickness is not a designed quantity here: span and chord "
+                f"come from static margin and thickness is a constant carried "
+                f"at coupon scale. Flutter speed goes as the 3/2 power of "
+                f"thickness ratio and only as the square root of shear modulus, "
+                f"so this is a geometry requirement and no alloy substitution "
+                f"answers it. Below the boundary a fin does not deflect more, "
+                f"it departs.\n")
+            _assembly_findings.append({
+                "check": "fin thickness is established against flutter",
+                "passed": False,
+                "detail": (
+                    f"the fin must be at least {_fl_t_min*1000:.1f} mm thick "
+                    f"({_fl_tc:.3f} of root chord) to clear flutter by "
+                    f"{_FL_MARGIN:.2f} at {_fl_v:.0f} m/s and "
+                    f"{_fl_p/1000:.1f} kPa, and this program does not size "
+                    f"flight fin thickness -- the value it carries is a "
+                    f"constant at coupon scale. The requirement is computed; "
+                    f"whether the built fin meets it is not established here"),
+                "severity": "unverified"})
+    except Exception as _fexc:  # noqa: BLE001
+        print(f"fin flutter check unavailable: {_fexc}", flush=True)
+
     # Was the architecture chosen using numbers that describe the vehicle?
     #
     # Stage count is selected by reasoning from the structural coefficient --
