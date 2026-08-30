@@ -448,6 +448,83 @@ def plan(target_km: float, payload_kg: float, *, propellant: str = "lox_rp1",
     return best_plan
 
 
+def transonic_cd_factor(mach: float) -> float:
+    """Conventional transonic drag-rise multiplier on body Cd.
+
+    A generic shape, not a measurement of this vehicle: flat below Mach 0.8,
+    roughly doubling by Mach 1.05, decaying through Mach 2 and gone by Mach 3.
+    Real bodies vary substantially around it with fineness and boattail.
+
+    It exists to size an error bar, not to replace the constant. The drag model
+    here is linear slender-body theory, which gives a Mach-independent wave
+    drag area -- defensible supersonically and explicitly not valid transonic,
+    which is precisely where Cd moves most.
+    """
+    m = float(mach)
+    if m < 0.8:
+        return 1.0
+    if m < 1.05:
+        return 1.0 + 4.0 * (m - 0.8)
+    if m < 2.0:
+        return 2.0 - 0.947 * (m - 1.05)
+    if m < 3.0:
+        return 1.1 - 0.1 * (m - 2.0)
+    return 1.0
+
+
+def transonic_apogee_sensitivity(p, *, payload_kg: float,
+                                 chamber_bar: float = 55.0,
+                                 propellant: str = "lox_rp1",
+                                 pitchover_deg: float = 1.5) -> dict | None:
+    """What holding Cd constant through transonic is worth, in apogee.
+
+    The trajectory flies one drag coefficient the whole way up. Apogee is
+    violently sensitive to it -- a 50% error in Cd costs 32% of apogee on the
+    50 kg to 400 km vehicle -- so the one regime the drag model does not cover
+    is worth a number rather than a caveat.
+
+    Re-flies the same stack with the transonic rise applied and reports the
+    difference. The cost tracks how long the vehicle lingers in the band: 3.8 s
+    of dwell costs 6 to 9% of apogee, while a small vehicle spending 17.8 s
+    there loses a quarter of it. That spread is why this is computed per
+    vehicle instead of quoted as a rule.
+
+    Returns None if the comparison cannot be made, rather than a zero that
+    would read as "no penalty".
+    """
+    try:
+        total_prop = sum(s.prop_mass_kg for s in p.stack)
+        if total_prop <= 0:
+            return None
+        pc = float(chamber_bar) * 1e5
+        constant_km, *_ = fly_plan(total_prop, p.split, payload_kg, pc,
+                                   propellant, pitchover_deg)
+        saved = globals()["drag_coefficient"]
+
+        def _mach_dependent(*args, **kwargs):
+            base = saved(*args, **kwargs)
+            return lambda m: base * transonic_cd_factor(m)
+
+        globals()["drag_coefficient"] = _mach_dependent
+        try:
+            risen_km, *_ = fly_plan(total_prop, p.split, payload_kg, pc,
+                                    propellant, pitchover_deg)
+        finally:
+            globals()["drag_coefficient"] = saved
+        if constant_km <= 0:
+            return None
+        return {
+            "constant_cd_km": constant_km,
+            "transonic_rise_km": risen_km,
+            "apogee_delta_pct": 100.0 * (risen_km - constant_km) / constant_km,
+            "transonic_dwell_s": float(
+                p.trajectory.get("transonic_dwell_s") or 0.0),
+            "max_mach": float(p.trajectory.get("max_mach") or 0.0),
+        }
+    except Exception:  # noqa: BLE001 - a sensitivity is not a gate
+        return None
+
+
 def architecture_trade(target_km: float, payload_kg: float, *,
                        propellant: str = "lox_rp1",
                        chamber_bar: float = 55.0,

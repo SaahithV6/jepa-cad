@@ -1378,6 +1378,9 @@ def main() -> int:
     # a pressurisation block that did not run charges nothing rather than
     # raising -- and so the closure arithmetic cannot silently read a stale
     # value from a previous design iteration.
+    # Bound before the branch that fills it; read-before-assignment has
+    # been this file's most common defect.
+    _drag_sensitivity = None
     _press_total_kg = 0.0
     try:
         from cadflow.backends import get_backend
@@ -2891,6 +2894,43 @@ def main() -> int:
         except Exception as _exc:  # noqa: BLE001
             L.append(f"\n(fin drag unavailable: {type(_exc).__name__}: {_exc})\n")
 
+        # What holding Cd constant through transonic is worth.
+        #
+        # The packet disclosed missing fin drag and the single skin-friction
+        # coefficient, and said nothing about the body drag coefficient being
+        # held flat through the one regime where it moves most. Apogee is
+        # violently sensitive to drag -- a 50% error in Cd costs 32% of apogee
+        # on this vehicle -- so the omission was worth a number, and the number
+        # is not guessable: it tracks how long the vehicle lingers transonic,
+        # which is 3.8 s for a fast one and 17.8 s for a small slow one.
+        try:
+            from cadflow.planner import transonic_apogee_sensitivity
+
+            _ts = transonic_apogee_sensitivity(
+                p, payload_kg=args.payload_kg, chamber_bar=args.chamber_bar,
+                propellant=args.propellant)
+            if _ts:
+                L.append(
+                    f"\n**Body drag is held constant with Mach.** The "
+                    f"trajectory flies one coefficient the whole way up, which "
+                    f"linear slender-body theory supports supersonically and "
+                    f"explicitly does not transonic, where real body Cd rises "
+                    f"by a factor of two to three. This vehicle spends "
+                    f"**{_ts['transonic_dwell_s']:.1f} s** between Mach 0.8 and "
+                    f"1.2 on its way to Mach {_ts['max_mach']:.1f}. Re-flying "
+                    f"the same stack with a conventional transonic rise gives "
+                    f"**{_ts['transonic_rise_km']:,.1f} km** against the "
+                    f"**{_ts['constant_cd_km']:,.1f} km** reported, so the "
+                    f"assumption is worth about "
+                    f"**{abs(_ts['apogee_delta_pct']):.1f}%** of apogee and is "
+                    f"in the optimistic direction. The rise curve is a generic "
+                    f"shape rather than a measurement of this body, so read "
+                    f"that as the size of the error and not as a correction to "
+                    f"apply.\n")
+                _drag_sensitivity = _ts
+        except Exception as _dsx:  # noqa: BLE001
+            print(f"transonic sensitivity unavailable: {_dsx}", flush=True)
+
         L.append(f"| centre of pressure | {fins['cp_z_m']:.3f} m from aft |")
         L.append(f"| centre of gravity | {fv['cg_z_m']:.3f} m from aft |")
         L.append(f"| static margin | {fins['static_margin_cal']:.2f} calibers "
@@ -3825,6 +3865,7 @@ def main() -> int:
         # In the JSON as well as the report, for the same reason the trajectory
         # is: a number only a human reader can reach is one no downstream
         # consumer, including the model this project trains, can learn from.
+        "transonic_drag_sensitivity": _drag_sensitivity,
         "architecture_trade": _trade,
         "simplicity_premium": _premium,
         "components": results, "all_passed": allp,

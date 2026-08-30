@@ -56,7 +56,7 @@ def integrate_stack(
     stages: list[Stage],
     payload_kg: float,
     *,
-    cd: float,
+    cd: float | callable,
     ref_area_m2: float,
     ref_length_m: float = 4.0,
     pitchover_time: float = 8.0,
@@ -85,6 +85,16 @@ def integrate_stack(
     max_q = 0.0
     max_q_alt = 0.0
     max_q_v = 0.0
+    # Peak Mach and how long the vehicle spends transonic.
+    #
+    # The integrator has the speed of sound at every step and threw it away, so
+    # nothing downstream could ask what Mach this vehicle reaches -- while the
+    # trajectory flies a single constant drag coefficient the whole way up.
+    # Real body Cd rises by a factor of two to three between Mach 0.8 and 1.2,
+    # so the dwell in that band is the measure of how much a constant Cd is
+    # costing, and it was not recorded.
+    max_mach = 0.0
+    transonic_s = 0.0
     # Peak axial acceleration per stage, not one global figure. The global peak
     # happens at final burnout when the vehicle is lightest, by which point the
     # lower stages have separated -- sizing stage 1 for it would be sizing it
@@ -131,7 +141,20 @@ def integrate_stack(
             thrust, mdot = 0.0, 0.0
 
         v_safe = max(v, 1e-3)
-        drag = 0.5 * rho * v_safe * v_safe * cd * ref_area_m2
+        # cd may be a number or a function of Mach.
+        #
+        # Linear slender-body theory gives a Mach-independent wave drag area,
+        # which is why a constant was defensible supersonically -- but it is
+        # exactly the theory that does not cover the transonic rise, where real
+        # body Cd climbs by a factor of two to three. Accepting a callable lets
+        # that be measured rather than argued about, without changing what the
+        # default does.
+        if callable(cd):
+            _a_for_cd = atmosphere(h)[2]
+            cd_now = float(cd(v_safe / _a_for_cd if _a_for_cd > 0 else 0.0))
+        else:
+            cd_now = float(cd)
+        drag = 0.5 * rho * v_safe * v_safe * cd_now * ref_area_m2
         # Record the condition at max-Q, not only its magnitude.
         #
         # Dynamic pressure alone cannot answer an aeroelastic question: fin
@@ -143,6 +166,14 @@ def integrate_stack(
         _q = 0.5 * rho * v_safe * v_safe
         if _q > max_q:
             max_q, max_q_alt, max_q_v = _q, h, v_safe
+
+        _, _, _a_snd = atmosphere(h)
+        if _a_snd > 0.0:
+            _mach = v_safe / _a_snd
+            if _mach > max_mach:
+                max_mach = _mach
+            if 0.8 <= _mach <= 1.2:
+                transonic_s += dt
 
         if _skin_temperature is not None and rho > 1e-6 and v > 50.0:
             # atmosphere() returns the speed of sound as its third value, not
@@ -250,6 +281,8 @@ def integrate_stack(
         "max_q_pa": max_q,
         "max_q_altitude_m": max_q_alt,
         "max_q_velocity_ms": max_q_v,
+        "max_mach": max_mach,
+        "transonic_dwell_s": transonic_s,
         "burnout_s": t,
         "v_final": v,
         "separations": sep_times,
