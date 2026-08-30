@@ -198,8 +198,26 @@ def fly_plan(total_prop: float, fractions: list[float], payload: float,
     return r["apogee_m"] / 1000.0, gross, stages, split, r
 
 
+#: Apogee tolerance the propellant search accepts, as a fraction.
+#:
+#: Was 0.02, and the search stops at the *first* iterate inside it. The
+#: pre-scan grid depends only on payload, so two different missions could get
+#: the same bracket and accept the same midpoint: 10 kg to 400 km and 10 kg to
+#: 800 km both came back at 105.0944826107027 kg, one stage and two, sixteen
+#: matching significant digits. The vehicle was sized to the first bracket
+#: point that landed within tolerance rather than to the mission, which makes
+#: gross mass -- the number every downstream model sizes from -- not a function
+#: of the specification at fine resolution.
+#:
+#: 0.005 separates them and holds apogee error inside about 1% across the
+#: mission space. It costs more trajectory integrations, which is affordable
+#: now only because the area-Mach inversion stopped costing 142 us a call:
+#: before that this would have put the suite back over twenty minutes.
+SOLVE_TOL = 0.005
+
+
 def solve_for(target_km: float, fractions: list[float], payload: float,
-              pc: float, prop: str, tol: float = 0.02,
+              pc: float, prop: str, tol: float = SOLVE_TOL,
               pitchover_deg: float = 3.0,
               nose_shape: str = NOSE_SHAPE,
               nose_fineness: float = NOSE_FINENESS,
