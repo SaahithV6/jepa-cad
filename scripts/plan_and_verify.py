@@ -1313,7 +1313,11 @@ def main() -> int:
             # responsible, which makes it a complaint rather than a lead. The
             # answer is not the wall: shell is about a quarter of stage
             # structure and the engine is about half, at an assumed
-            # thrust-to-weight of 60 against flown engines running 80 to 180.
+            # thrust-to-weight of 60 against flown engines running 66 to
+            # 183, median 82. The rendered text reads these from
+            # flown_engines; only this comment carried the old wrong
+            # range, which is the third place that figure has had to be
+            # corrected.
             try:
                 from cadflow.structural_sizing import (
                     coefficient_attribution as _attr)

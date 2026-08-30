@@ -63,7 +63,16 @@ def test_mesh_stl_produces_tets(tmp_path, sample_entry):
 def test_fea_end_to_end(tmp_path, sample_entry):
     if not SAMPLE_STL.exists():
         pytest.skip("corpus STL missing")
-    if not Path("/home/best/.local/bin/ccx").exists():
+    # Ask the project where its solvers are, rather than naming a path.
+    #
+    # This checked /home/best/.local/bin/ccx -- an absolute path into a
+    # different user's home directory -- so on any other machine it skipped
+    # unconditionally whether or not CalculiX was installed. An end-to-end FEA
+    # test that can never run is not coverage, and nothing said so because a
+    # skip reads like a legitimate absence.
+    from cadflow.solver import probe_fea
+
+    if not probe_fea().available:
         pytest.skip("CalculiX missing")
     fea_root = tmp_path / "fea"
     # Point geometry at real corpus via a shallow entry copy

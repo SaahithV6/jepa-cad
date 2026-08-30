@@ -69,6 +69,33 @@ class FRDSummary:
     frd_bytes: int
 
 
+#: Width of a value field in an FRD result line.
+#:
+#: The format is fixed-width, not whitespace-separated, and that difference is
+#: not cosmetic: a negative value fills its leading column, so consecutive
+#: fields run together as "1.11235E-07-1.36792E-07". Splitting on whitespace
+#: hands float() that whole string, it raises, and the line is skipped.
+#:
+#: Because a stress tensor has six components and compressive stresses are
+#: negative, almost every stress line ran together somewhere. On a 241-node
+#: case only 12 stress lines and 85 displacement lines survived -- so peak von
+#: Mises, the packet's central structural claim, was the maximum over 5% of the
+#: mesh, chosen by which nodes happened to be in tension on every axis.
+_FRD_FIELD_W = 12
+
+
+def _frd_values(body: str) -> list[float]:
+    """Values from one FRD result line, read as fixed-width fields."""
+    body = body.rstrip("\n")
+    out: list[float] = []
+    for i in range(0, len(body), _FRD_FIELD_W):
+        chunk = body[i:i + _FRD_FIELD_W]
+        if not chunk.strip():
+            continue
+        out.append(float(chunk))
+    return out
+
+
 _RUN_ID_RE = re.compile(r"/runs/([0-9a-f]{8,})/")
 
 
@@ -620,6 +647,8 @@ def parse_frd_summary(frd_file: Path | str, *, min_bytes: int = 100_000) -> FRDS
         return None
 
     max_disp = 0.0
+
+    unparsed = 0
     max_vm = 0.0
     vm_sum = 0.0
     vm_count = 0
@@ -649,8 +678,15 @@ def parse_frd_summary(frd_file: Path | str, *, min_bytes: int = 100_000) -> FRDS
             payload = line[3:]
             try:
                 _node = int(payload[:10])
-                values = [float(tok) for tok in payload[10:].split()]
+                values = _frd_values(payload[10:])
             except ValueError:
+                # Counted, not merely skipped.
+                #
+                # This was a bare continue, and that silence is what let a
+                # whitespace split discard 95% of the stress nodes for as long
+                # as it did: the summary came back with a plausible peak and
+                # nothing recorded that most of the mesh had never been read.
+                unparsed += 1
                 continue
 
             if mode == "disp" and len(values) >= 3:
@@ -664,6 +700,12 @@ def parse_frd_summary(frd_file: Path | str, *, min_bytes: int = 100_000) -> FRDS
                     max_vm = vm
                 vm_sum += vm
                 vm_count += 1
+
+    if unparsed:
+        # Loud, because a format this parser cannot read is a result it cannot
+        # be trusted to summarise.
+        print(f"FRD parse: {unparsed} unreadable result line(s) in {path.name} "
+              f"-- the summary below covers only what was read", flush=True)
 
     if node_count == 0 and vm_count == 0:
         return None

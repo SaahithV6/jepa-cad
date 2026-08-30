@@ -119,3 +119,31 @@ def test_shell_sizing_still_uses_the_worst_axial_load():
     assert heavy_shell > light_shell
     # and the engine did not move with it
     assert _engine(light)["mass_kg"] == pytest.approx(_engine(heavy)["mass_kg"])
+
+
+def test_the_attribution_note_agrees_with_its_own_table():
+    """The sentence must not name a leader the numbers contradict.
+
+    It computed the dominant term for its first clause and then asserted "and
+    it is the single largest term" about the engine regardless. A packet
+    printed "shell is 37% of stage structure. The engine ... is the single
+    largest term" directly above a table showing the engine at 27%, the
+    smallest of the three.
+    """
+    from cadflow.structural_sizing import coefficient_attribution
+
+    # a vehicle where the engine does not lead
+    a = coefficient_attribution(258.6, 0.60, 3_000.0)
+    assert a["dominant"] != "engine"
+    assert "single largest term" not in a["note"], (
+        "the note claims the engine leads while the terms say otherwise")
+    assert a["dominant"] in a["note"]
+
+
+def test_the_note_still_says_so_when_the_engine_does_lead():
+    """The fix must not have removed a true statement along with the false one."""
+    from cadflow.structural_sizing import coefficient_attribution
+
+    a = coefficient_attribution(258.6, 0.194, 15_474.0)
+    assert a["dominant"] == "engine"
+    assert "single largest term" in a["note"]

@@ -261,9 +261,23 @@ def coefficient_attribution(prop_mass_kg: float, radius_m: float,
         "engine_thrust_to_weight": ENGINE_THRUST_TO_WEIGHT,
         "wall_driver": by_name and next(
             (p.get("driver", "") for p in parts if p["name"] == "tank"), ""),
+        # Whether the engine leads is read from the terms, not asserted.
+        #
+        # This sentence computed `dominant` for its first clause and then said
+        # "and it is the single largest term" about the engine regardless. When
+        # the two disagreed it contradicted itself in one breath -- "shell is
+        # 37% of stage structure. The engine ... is the single largest term" --
+        # directly above a table showing the engine at 27%, the smallest of the
+        # three. The comment a few lines up warns about a fact fixed in one
+        # place and a claim about it left standing in another, which is what
+        # this was.
         "note": (
-            f"{dominant} is {100*terms[dominant]/total:.0f}% of stage structure. "
-            f"The engine is sized at thrust over g0 times a thrust-to-weight "
-            f"of {ENGINE_THRUST_TO_WEIGHT:g}, {_engine_clause}, and it is the "
-            f"single largest term"),
+            f"{dominant} is {100*terms[dominant]/total:.0f}% of stage "
+            f"structure. The engine is sized at thrust over g0 times a "
+            f"thrust-to-weight of {ENGINE_THRUST_TO_WEIGHT:g}, "
+            f"{_engine_clause}, and it is "
+            + ("the single largest term"
+               if dominant == "engine" else
+               f"{100*engine/total:.0f}% of the total against {dominant} at "
+               f"{100*terms[dominant]/total:.0f}%")),
     }
