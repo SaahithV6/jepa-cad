@@ -19,6 +19,7 @@ The deficit at steep angles is not error, it is nozzle divergence loss -- a real
 effect that quasi-1D theory does not contain.
 """
 
+import subprocess
 import math
 import shutil
 
@@ -35,7 +36,47 @@ from cadflow.nozzle_cfd import (
     write_supersonic_expansion_case,
 )
 
-foam_missing = not (shutil.which("rhoCentralFoam") and shutil.which("blockMesh"))
+# OpenFOAM has to be locatable *and* able to run, and on this machine it is
+# neither reliably.
+#
+# shutil.which searches PATH only, so this reported "not installed" while
+# rhoCentralFoam sat in ~/.local/cadflow-solvers -- the same too-narrow lookup
+# that had the FEA probe declaring a working CalculiX missing. Asking the
+# project where its solvers live fixes the locating half.
+#
+# The running half is a separate problem and the reason these stay skipped:
+# both the unwrapped rhoCentralFoam and the wrapped simpleFoam stop at
+# "Could not find mandatory etc entry 'controlDict'", so the installation is
+# present but unconfigured. "Not installed" was the wrong reason for the right
+# outcome, and a wrong reason is what stops somebody investigating.
+def _foam_state() -> tuple[bool, str]:
+    try:
+        from cadflow.solver import probe_openfoam
+    except Exception:  # noqa: BLE001
+        return True, "cadflow.solver unavailable"
+    probe = probe_openfoam()
+    if not probe.available:
+        return True, "OpenFOAM not found by the project solver probe"
+    binary = probe.details.get("path")
+    if not binary:
+        return True, "OpenFOAM located but no path recorded"
+    try:
+        out = subprocess.run([binary, "-help"], capture_output=True, text=True,
+                             timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        # Deliberately narrow. A bare Exception here caught a NameError from a
+        # missing import in this very function and reported it as "OpenFOAM
+        # present but would not start", turning a defect in the check into a
+        # confident diagnosis about the solver.
+        return True, f"OpenFOAM present but would not start: {exc}"
+    blob = (out.stdout or "") + (out.stderr or "")
+    if "FATAL ERROR" in blob or "loading shared libraries" in blob:
+        return True, ("OpenFOAM is installed but not runnable here: "
+                      + blob.strip().splitlines()[-1][:80])
+    return False, ""
+
+
+foam_missing, foam_reason = _foam_state()
 
 
 def test_area_mach_relation_round_trips():
@@ -72,7 +113,7 @@ def test_diverging_contour_hits_its_endpoints_and_is_monotone():
     assert (heights[1] - heights[0]) < 0.02 * (heights[-1] - heights[0])
 
 
-@pytest.mark.skipif(foam_missing, reason="OpenFOAM not installed")
+@pytest.mark.skipif(foam_missing, reason=foam_reason)
 def test_warping_produces_a_valid_mesh(tmp_path):
     """The box-then-warp trick, which exists because the obvious way fails.
 
@@ -97,7 +138,7 @@ def test_warping_produces_a_valid_mesh(tmp_path):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(foam_missing, reason="OpenFOAM not installed")
+@pytest.mark.skipif(foam_missing, reason=foam_reason)
 def test_slender_nozzle_matches_the_isentropic_relation(tmp_path):
     """The verification itself.
 
@@ -119,7 +160,7 @@ def test_slender_nozzle_matches_the_isentropic_relation(tmp_path):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(foam_missing, reason="OpenFOAM not installed")
+@pytest.mark.skipif(foam_missing, reason=foam_reason)
 def test_steep_nozzle_loses_more_than_a_slender_one(tmp_path):
     """Divergence loss is real, and must be ordered by divergence angle.
 
