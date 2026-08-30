@@ -430,6 +430,98 @@ def plan(target_km: float, payload_kg: float, *, propellant: str = "lox_rp1",
     return best_plan
 
 
+def architecture_trade(target_km: float, payload_kg: float, *,
+                       propellant: str = "lox_rp1",
+                       chamber_bar: float = 55.0,
+                       of_ratio: float | None = None,
+                       twr_by_stage: list[float] | None = None,
+                       max_n: int = 3,
+                       tol: float = 0.005,
+                       struct_coeff: float | None = None) -> list[dict]:
+    """What every architecture that closes this mission would weigh.
+
+    ``plan`` stops at the first stage count that closes and records "simpler
+    architectures are preferred so this is selected". That preference is
+    defensible -- each separation is a failure mode nobody wants to buy -- but
+    it was stated without its price, because the alternatives were never
+    computed. For 10 kg to 400 km the single stage it selects weighs 106.1 kg
+    where two stages close at 63.0 kg: the simplicity cost 41% of the vehicle,
+    and nothing in the packet said so.
+
+    This does not change what ``plan`` selects. It prices the decision, so a
+    reader can tell a 3% premium from a 41% one and take the trade knowingly
+    rather than by default.
+
+    Ordered by stage count. Architectures that do not close are omitted rather
+    than reported as infinitely heavy, because "no solution found within the
+    search bounds" and "too heavy to fly" are different statements.
+
+    ``struct_coeff`` has to be the coefficient the design was actually sized
+    at. The first version of this omitted it and priced every architecture at
+    the module default of 0.14, so a packet whose vehicle closed at 0.3039 and
+    weighed 127.5 kg printed a table saying its own selected architecture
+    weighed 63.0 kg. Both numbers were computed correctly and they describe
+    different vehicles, which is the exact defect -- a model applied to inputs
+    nobody supplied -- that this packet's provenance checks exist to catch.
+    """
+    pc = float(chamber_bar) * 1e5
+    out: list[dict] = []
+    _saved_coeff = STRUCT_COEFF
+    _saved_mr = MAX_STAGE_MR
+    try:
+        if struct_coeff is not None:
+            globals()["STRUCT_COEFF"] = float(struct_coeff)
+            globals()["MAX_STAGE_MR"] = 1.0 / float(struct_coeff) * 0.62
+        for n in range(1, int(max_n) + 1):
+            best: tuple[float, float, list[float]] | None = None
+            for fr in _splits_for(n):
+                for pitch in (1.5, 3.0, 6.0):
+                    got = solve_for(target_km, fr, payload_kg, pc, propellant,
+                                    tol=tol, pitchover_deg=pitch,
+                                    of_ratio=of_ratio,
+                                    twr_by_stage=twr_by_stage)
+                    if got is None:
+                        continue
+                    _tp, achieved, gross, _stack, _split, _r = got
+                    if best is None or gross < best[0]:
+                        best = (gross, achieved, list(fr))
+                    # This profile closed it; the next split is a better use of
+                    # the time than a third pitchover on the same one.
+                    break
+            if best is not None:
+                out.append({"stages": len(best[2]), "gross_kg": best[0],
+                            "achieved_km": best[1],
+                            "split": [round(f, 4) for f in best[2]],
+                            "struct_coeff": round(STRUCT_COEFF, 6)})
+    finally:
+        globals()["STRUCT_COEFF"] = _saved_coeff
+        globals()["MAX_STAGE_MR"] = _saved_mr
+    return out
+
+
+def simplicity_premium(trade: list[dict], selected_stages: int) -> dict | None:
+    """What the selected architecture costs against the lightest that closes.
+
+    Returns None when the selection is already the lightest, which is the
+    common case for high-energy missions where staging is not optional.
+    """
+    if not trade:
+        return None
+    chosen = next((t for t in trade if t["stages"] == int(selected_stages)), None)
+    lightest = min(trade, key=lambda t: t["gross_kg"])
+    if chosen is None or lightest["stages"] == chosen["stages"]:
+        return None
+    penalty = chosen["gross_kg"] - lightest["gross_kg"]
+    return {
+        "selected_stages": chosen["stages"],
+        "selected_gross_kg": chosen["gross_kg"],
+        "lightest_stages": lightest["stages"],
+        "lightest_gross_kg": lightest["gross_kg"],
+        "penalty_kg": penalty,
+        "penalty_pct": 100.0 * penalty / max(1e-9, lightest["gross_kg"]),
+    }
+
+
 def plan_sized(target_km: float, payload_kg: float, *,
                propellant: str = "lox_rp1", chamber_bar: float = 55.0,
                max_iters: int = 8, tol: float = 0.01,

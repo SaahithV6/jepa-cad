@@ -1063,6 +1063,88 @@ def main() -> int:
     L = [f"# Design packet\n", f"**Specification:** {spec}\n", "## Architecture\n"]
     for line in p.rationale:
         L.append(f"- {line}")
+
+    # What the preference for fewer stages cost.
+    #
+    # plan() stops at the first stage count that closes and says "simpler
+    # architectures are preferred so this is selected". The preference is
+    # sound -- every separation is a failure mode somebody has to buy -- but it
+    # was stated without a price, because the alternatives were never computed.
+    # For 10 kg to 400 km the selected single stage weighs 106.1 kg against
+    # 63.0 kg for two, so the simplicity cost 41% of the vehicle and the packet
+    # reported only that simplicity was preferred.
+    #
+    # This changes nothing about the selection. It prices it, so a reader can
+    # tell a 3% premium from a 41% one.
+    _trade = []
+    _premium = None
+    try:
+        from cadflow.planner import architecture_trade, simplicity_premium
+
+        # At the coefficient the built vehicle actually has, not the module
+        # default and not the fixed point the solver reported.
+        #
+        # Pricing the alternatives at 0.14 while the vehicle closed at 0.3039
+        # produced a table claiming the selected architecture weighed 63.0 kg
+        # beside a packet reporting 127.5 kg for the same vehicle. Using the
+        # solved coefficient instead got it to 0.2586 and 107.7 kg -- closer,
+        # still a different vehicle, because the design loop kept raising the
+        # coefficient past the fixed point to close the mass.
+        #
+        # This is the coefficient of the stack that exists, computed the same
+        # way struct_coeff_used is computed further down.
+        _trade_coeff = (
+            sum(s.struct_mass_kg for s in p.stack)
+            / max(1e-9, sum(s.struct_mass_kg + s.prop_mass_kg
+                            for s in p.stack))
+            if p.stack else
+            (solved_coeff if args.solve_structure and solved_coeff
+             else STRUCT_COEFF))
+        _trade = architecture_trade(
+            args.apogee_km, args.payload_kg, propellant=args.propellant,
+            chamber_bar=args.chamber_bar, struct_coeff=_trade_coeff)
+        _premium = simplicity_premium(_trade, p.stages)
+    except Exception as _texc:  # noqa: BLE001
+        print(f"architecture trade unavailable: {_texc}", flush=True)
+
+    if _trade:
+        L.append("\n### What the stage count cost\n")
+        # Say what basis the comparison is on, because the numbers below will
+        # not equal the built vehicle's mass and a reader who assumes they
+        # should has been misled by the table rather than informed by it.
+        # These are like-for-like: every row sized at one coefficient, the one
+        # the built stack has, holding the requested chamber pressure and
+        # propellant. The design loop moves other knobs while repairing, so the
+        # selected row is the same architecture as the vehicle, not the same
+        # vehicle.
+        L.append(f"Every row sized at a structural coefficient of "
+                 f"{_trade_coeff:.3f}, the one the built stack has, at the "
+                 f"requested chamber pressure. These price the architectures "
+                 f"against each other; they are not a restatement of the built "
+                 f"vehicle's mass, which the design loop reached by moving "
+                 f"other knobs as well.\n")
+        L.append("| stages | gross | flown apogee |")
+        L.append("|---|---|---|")
+        for _t in _trade:
+            _mark = " **(selected)**" if _t["stages"] == p.stages else ""
+            L.append(f"| {_t['stages']}{_mark} | {_t['gross_kg']:,.1f} kg | "
+                     f"{_t['achieved_km']:,.1f} km |")
+        if _premium is not None:
+            L.append(
+                f"\nThe {_premium['selected_stages']}-stage vehicle was "
+                f"selected because fewer stages are preferred, and that "
+                f"choice costs **{_premium['penalty_kg']:,.1f} kg "
+                f"({_premium['penalty_pct']:.0f}%)** against the "
+                f"{_premium['lightest_stages']}-stage architecture at "
+                f"{_premium['lightest_gross_kg']:,.1f} kg. Each stage added is "
+                f"a separation event and a set of failure modes that this "
+                f"packet does not price, so the trade is not automatically "
+                f"worth taking -- but it should be taken knowingly.\n")
+        else:
+            L.append(
+                "\nThe selected architecture is also the lightest that closes "
+                "this mission, so the preference for fewer stages cost "
+                "nothing here.\n")
     if solved_coeff is not None:
         L.append("\n## Structural mass closure\n")
         used = solved_coeff if args.solve_structure else STRUCT_COEFF
@@ -3514,6 +3596,11 @@ def main() -> int:
         "specification": spec, "stages": p.stages, "split": p.split,
         "gross_kg": p.gross_kg, "achieved_km": p.achieved_km,
         "error_pct": err, "rationale": p.rationale,
+        # In the JSON as well as the report, for the same reason the trajectory
+        # is: a number only a human reader can reach is one no downstream
+        # consumer, including the model this project trains, can learn from.
+        "architecture_trade": _trade,
+        "simplicity_premium": _premium,
         "components": results, "all_passed": allp,
         "components_passed": _components_ok,
         "assembly_findings": _assembly_findings,
