@@ -3126,8 +3126,8 @@ def main() -> int:
             if _eps_gap:
                 L.append("\n### What the expansion-ratio ladder costs\n")
                 L.append("| stage | lights at | eps used | eps optimum "
-                         "| thrust short |")
-                L.append("|---|---|---|---|---|")
+                         "| thrust short | bell now | bell at optimum |")
+                L.append("|---|---|---|---|---|---|---|")
                 for _r in _eps_gap:
                     L.append(
                         f"| {_r['stage']} | "
@@ -3135,8 +3135,13 @@ def main() -> int:
                         f"{_r['expansion_ratio_used']:.0f} | "
                         + ("unbounded | " if _r.get("optimum_is_unbounded")
                            else f"{_r['expansion_ratio_optimum']:.0f} | ")
-                        + 
-                        f"{_r['thrust_shortfall_pct']:.2f}% |")
+                        + f"{_r['thrust_shortfall_pct']:.2f}% | "
+                        + (f"{_r['bell_mass_used_kg']:,.1f} kg | "
+                           if _r.get("bell_mass_used_kg") is not None
+                           else "-- | ")
+                        + (f"{_r['bell_mass_optimum_kg']:,.1f} kg |"
+                           if _r.get("bell_mass_optimum_kg") is not None
+                           else "unbounded |"))
                 _worst = max(_eps_gap, key=lambda r: r["thrust_shortfall_pct"])
                 L.append(
                     f"\nExpansion ratio is assigned by stage position rather "
@@ -3147,7 +3152,23 @@ def main() -> int:
                     f"near-vacuum is long and heavy and has to fit inside the "
                     f"interstage, none of which this model prices. Read the "
                     f"column as the size of an assumption rather than "
-                    f"performance available for the taking."
+                    f"performance available for the taking: the bell columns "
+                    f"are what chasing it would weigh."
+                    # Not every row is a trade. Where the optimum is both
+                    # lighter and higher-thrust there is nothing being bought,
+                    # and describing it as a cost would be wrong in the
+                    # direction that hides a free improvement.
+                    + ("".join(
+                        f" Stage {_r['stage']} is the exception: its optimum "
+                        f"is {_r['bell_mass_used_kg'] - _r['bell_mass_optimum_kg']:,.1f} kg "
+                        f"lighter *and* "
+                        f"{_r['thrust_shortfall_pct']:.2f}% more thrust, so "
+                        f"nothing is traded there -- the ladder is simply "
+                        f"over-expanded for sea level."
+                        for _r in _eps_gap
+                        if _r.get("bell_mass_optimum_kg") is not None
+                        and _r.get("bell_mass_used_kg") is not None
+                        and _r["bell_mass_optimum_kg"] < _r["bell_mass_used_kg"]))
                     + (" A stage lighting near vacuum has no finite optimum at "
                        "all -- thrust rises with area until nozzle mass stops "
                        "it, and nozzle mass is exactly what is missing here, "

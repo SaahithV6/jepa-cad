@@ -200,3 +200,69 @@ def transition_solid(lower_radius_m: float, upper_radius_m: float,
     b = backend or get_backend(prefer_real=True)
     return b.loft_sections(
         transition_sections(lower_radius_m, upper_radius_m, length_m))
+
+
+def bell_wall_mass_kg(nozzle: BellNozzle, wall_thickness_m: float,
+                      density_kg_m3: float) -> float:
+    """Mass of the bell's wall, from the contour it already has.
+
+    The nozzle had a contour, a wall and a solid and no number anyone could put
+    in a mass budget. It mattered twice over: the engine is sized as
+    thrust/(g0 T/W), a single ratio that lumps the bell in with the turbopump
+    and the injector, and the expansion ratio is picked from a ladder because
+    "a bell at eps 183 is long and heavy" -- a cost the model asserts and does
+    not carry.
+
+    Integrated as a surface of revolution rather than built and weighed:
+
+        m = rho t integral 2 pi r ds,   ds = sqrt(dx^2 + dr^2)
+
+    so it needs no CAD backend and cannot disagree with the contour the thrust
+    calculation used. A thin wall is assumed, which is what the shell is: the
+    error in treating the wall as area times thickness is second order in t/r
+    and far below the uncertainty in the wall thickness itself.
+    """
+    contour = nozzle.contour
+    if len(contour) < 2:
+        raise ValueError("a bell with fewer than two contour points has no wall")
+    t = float(wall_thickness_m)
+    if t <= 0:
+        raise ValueError("a nozzle wall must have a thickness")
+
+    # (radius, z), the order bell_contour documents and nozzle_solid unpacks.
+    #
+    # Written first as (x, r), which swapped the roles and integrated a surface
+    # that does not exist -- it came out at twice a straight-cone check, and a
+    # bell is shorter than its equivalent cone rather than heavier. The same
+    # positional-tuple hazard as atmosphere() returning the speed of sound
+    # where a caller read temperature, made here by the person who audited
+    # that one.
+    area = 0.0
+    for (r0, x0), (r1, x1) in zip(contour, contour[1:]):
+        ds = math.hypot(float(x1) - float(x0), float(r1) - float(r0))
+        # Mean radius over the segment: the frustum's lateral area, which is
+        # exact for a straight segment rather than a midpoint approximation.
+        area += math.pi * (float(r0) + float(r1)) * ds
+    return area * t * float(density_kg_m3)
+
+
+def bell_mass_by_area_ratio(throat_radius_m: float, area_ratios,
+                            wall_thickness_m: float, density_kg_m3: float
+                            ) -> list[dict]:
+    """What each candidate expansion ratio would weigh, for the same throat.
+
+    The other half of a trade the packet currently states one side of. Thrust
+    rises with area ratio and so does the bell, and until both are in the same
+    units nobody can say where the ladder should sit.
+    """
+    out = []
+    for ratio in area_ratios:
+        bell = bell_contour(throat_radius_m, float(ratio))
+        out.append({
+            "area_ratio": float(ratio),
+            "exit_radius_m": bell.exit_radius_m,
+            "length_m": bell.length_m,
+            "wall_mass_kg": bell_wall_mass_kg(bell, wall_thickness_m,
+                                              density_kg_m3),
+        })
+    return out

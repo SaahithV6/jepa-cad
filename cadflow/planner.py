@@ -1023,12 +1023,36 @@ def expansion_ratio_gap(p, *, propellant: str = "lox_rp1") -> list[dict] | None:
             # function's own comment was written to avoid and which it made
             # anyway the first time it ran on a stage lighting at 0.14 kPa.
             unbounded = best_eps >= 399.0
+            # The other half of the trade, now that a bell has a mass.
+            #
+            # The thrust column alone said an upper stage was leaving 8% on the
+            # table, and the caveat beside it asserted that a bigger bell was
+            # "long and heavy" without carrying the cost. Both sides are in the
+            # same units here, and the answer is that the ladder is roughly
+            # right: going from eps 30 to the thrust optimum buys a few kN and
+            # costs over a hundred kilograms of nozzle on a stage whose whole
+            # structure is a few hundred.
+            bell_used = bell_optimum = None
+            try:
+                from cadflow.sculpt import bell_contour, bell_wall_mass_kg
+
+                r_t = math.sqrt(st.throat_area_m2 / math.pi)
+                bell_used = bell_wall_mass_kg(
+                    bell_contour(r_t, used), 0.002, 8250.0)
+                if not unbounded:
+                    bell_optimum = bell_wall_mass_kg(
+                        bell_contour(r_t, best_eps), 0.002, 8250.0)
+            except Exception:  # noqa: BLE001 - the mass is an addition
+                pass
+
             out.append({
                 "stage": i + 1,
                 "ignition_ambient_pa": pa,
                 "expansion_ratio_used": used,
                 "expansion_ratio_optimum": None if unbounded else best_eps,
                 "optimum_is_unbounded": unbounded,
+                "bell_mass_used_kg": bell_used,
+                "bell_mass_optimum_kg": bell_optimum,
                 "thrust_shortfall_pct": (100.0 * (best_thrust - got)
                                          / best_thrust if best_thrust > 0
                                          else 0.0),
