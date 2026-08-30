@@ -1,10 +1,33 @@
-"""Realistic per-family physics targets for the TAO graph.
+"""Per-family conditioning targets for the TAO graph. Mostly synthetic.
 
-Each engineering family gets targets drawn from realistic ranges so the JEPA
-model learns proper parameter windows (e.g. nose cone Cd, tank MEOP, nozzle
-chamber pressure/expansion ratio) instead of a single generic stress value.
-Solver setups carry realistic boundary conditions (OpenFOAM freestream,
-CalculiX load cases) so downstream simulation regeneration is credible.
+Read this before treating anything here as a measurement. Each engineering
+family declares the targets that matter for it and the range each one
+plausibly occupies, so the JEPA model learns proper parameter windows -- nose
+cone Cd, tank MEOP, nozzle expansion ratio -- instead of a single generic
+stress value. But unless a caller supplies a measured value, the number in
+each slot is produced by hashing the part fingerprint and interpolating
+between that family's declared bounds. It is a deterministic synthetic
+conditioning signal and it carries no physics.
+
+That is a reasonable way to give a pretraining corpus over tens of thousands
+of arbitrary CAD parts a value in every slot. It is not a solver result, and
+the difference matters more than the naming here previously admitted: the
+module is called physics_targets, the ranges are described as realistic, and
+nothing recorded which values were solved and which were hashed.
+
+The clearest case was flutter_margin. The fin family has declared it with
+bounds 1.15 to 2.0 and one of the heaviest conditioning weights in the table
+since long before anything could compute a flutter speed, so every
+flutter_margin in the corpus was a hash of a fingerprint. cadflow.fin_flutter
+now computes it properly, which is what prompted labelling the rest.
+
+``physics_targets_for`` takes a ``measured`` mapping for quantities a caller
+has actually solved, and every result carries a ``provenance`` map saying
+which slots are measured and which are sampled. Nothing in the verification
+path consumes this module -- no packet has ever reported a hash as a
+measurement -- but the only thing preventing that was that the two halves were
+never wired together, and this project has been caught by exactly that
+before.
 
 Values are deterministic per part fingerprint: the same part always gets the
 same target set, which keeps the graph stable across rebuilds.
@@ -292,14 +315,46 @@ def resolve_family(family: str | None) -> str:
     return fam if fam in FAMILY_PHYSICS else "generic"
 
 
-def physics_targets_for(fingerprint: str, family: str | None) -> dict[str, Any]:
-    """Generate realistic deterministic physics targets for one part."""
+def physics_targets_for(fingerprint: str, family: str | None,
+                        measured: dict[str, float] | None = None) -> dict[str, Any]:
+    """Conditioning targets for one part: measured where known, sampled where not.
+
+    Read the sampling honestly before using anything this returns. A value that
+    is not in ``measured`` did not come from a solver -- it comes from
+    ``_sample_target``, which hashes the part fingerprint and interpolates
+    between the family's declared bounds. It is a deterministic synthetic
+    conditioning signal, chosen so a pretraining corpus over arbitrary CAD
+    parts has a value in every slot, and it carries no physics whatsoever.
+
+    That distinction was invisible. The module is named physics_targets, this
+    function said it generated "realistic physics targets", and nothing
+    recorded which values were solved and which were hashed. Nothing in the
+    verification path consumes them today, so no packet has ever reported a
+    hash as a measurement -- but the only thing preventing it was that nobody
+    had wired the two together, which is exactly how this project's other
+    defects happened.
+
+    ``measured`` lets a caller that has actually computed a quantity supply it.
+    The rocket path can compute several of these for real: max_dynamic_pressure
+    from the flown trajectory, hoop_stress_margin from tank sizing,
+    flutter_margin from cadflow.fin_flutter. Anything supplied is used as given
+    and recorded in ``provenance`` so a consumer can tell the two apart rather
+    than having to know.
+    """
     fam = resolve_family(family)
     spec = FAMILY_PHYSICS[fam]
+    supplied = {k: float(v) for k, v in (measured or {}).items()
+                if v is not None}
     targets: dict[str, float] = {}
     units: dict[str, str] = {}
+    provenance: dict[str, str] = {}
     for name, unit, lo, hi, log_scale in spec["targets"]:
-        targets[name] = _sample_target(fingerprint, name, lo, hi, log_scale)
+        if name in supplied:
+            targets[name] = supplied[name]
+            provenance[name] = "measured"
+        else:
+            targets[name] = _sample_target(fingerprint, name, lo, hi, log_scale)
+            provenance[name] = "sampled"
         units[name] = unit
 
     # Materialize any ranged boundary conditions deterministically too
@@ -316,6 +371,10 @@ def physics_targets_for(fingerprint: str, family: str | None) -> dict[str, Any]:
         "sim_kind": spec["sim_kind"],
         "targets": targets,
         "units": units,
+        # Which of the values above a solver produced and which are hashes.
+        # Always present, so a consumer never has to infer it from whether the
+        # caller happened to pass anything.
+        "provenance": provenance,
         "boundary_conditions": bcs,
     }
 
