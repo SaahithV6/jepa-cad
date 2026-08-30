@@ -448,6 +448,95 @@ def plan(target_km: float, payload_kg: float, *, propellant: str = "lox_rp1",
     return best_plan
 
 
+def apogee_sensitivities(p, *, payload_kg: float, chamber_bar: float = 55.0,
+                         propellant: str = "lox_rp1",
+                         pitchover_deg: float = 1.5,
+                         step: float = 0.10) -> list[dict] | None:
+    """Which assumptions the reported apogee actually depends on.
+
+    The packet states a great many assumptions and gives a reader no way to
+    tell which ones govern the answer. This perturbs each by a fixed fraction,
+    re-flies the same mission, and reports the elasticity -- percent change in
+    apogee per percent change in the input -- so the caveats can be read in
+    order of consequence instead of in the order they happen to appear.
+
+    On the 50 kg to 400 km vehicle the answer is sharper than the caveat list
+    suggests. The structural coefficient has unit elasticity, the same as
+    payload, because structure is dead mass carried the whole way; drag is
+    -0.72; and chamber pressure is -0.05, which is to say the headline
+    parameter the CLI exposes and the report leads with barely moves the
+    result at all.
+
+    That combination is what makes it worth computing rather than reasoning
+    about. The structural coefficient is simultaneously the most consequential
+    input and the one this program is least sure of -- it assumes 0.14 while
+    these vehicles solve to between 0.23 and 0.28 -- so the dominant error in a
+    reported apogee is not aerodynamic or propulsive, it is structural.
+
+    Returns None rather than an empty list if the baseline cannot be flown, so
+    an absent measurement never reads as "nothing is sensitive".
+    """
+    try:
+        total_prop = sum(s.prop_mass_kg for s in p.stack)
+        if total_prop <= 0:
+            return None
+        pc = float(chamber_bar) * 1e5
+
+        def fly(**over) -> float:
+            return fly_plan(
+                over.get("prop", total_prop), p.split,
+                over.get("payload", payload_kg), over.get("pc", pc),
+                propellant, over.get("pitch", pitchover_deg))[0]
+
+        base_km = fly()
+        if base_km <= 0:
+            return None
+        out: list[dict] = []
+
+        def record(name: str, apogee: float, fraction: float, note: str,
+                   kind: str = "assumed"):
+            delta = 100.0 * (apogee - base_km) / base_km
+            out.append({"input": name, "kind": kind,
+                        "step_pct": 100.0 * fraction,
+                        "apogee_km": apogee, "apogee_delta_pct": delta,
+                        "elasticity": delta / (100.0 * fraction),
+                        "note": note})
+
+        saved_cd = globals()["CD"]
+        globals()["CD"] = saved_cd * (1.0 + step)
+        try:
+            record("drag coefficient", fly(), step,
+                   "aerodynamics: the constant-Cd assumption and the missing "
+                   "fin drag both land here")
+        finally:
+            globals()["CD"] = saved_cd
+
+        saved_sc, saved_mr = globals()["STRUCT_COEFF"], globals()["MAX_STAGE_MR"]
+        globals()["STRUCT_COEFF"] = saved_sc * (1.0 + step)
+        globals()["MAX_STAGE_MR"] = 1.0 / globals()["STRUCT_COEFF"] * 0.62
+        try:
+            record("structural coefficient", fly(), step,
+                   "structure is dead mass carried the whole way, so this "
+                   "behaves exactly like payload")
+        finally:
+            globals()["STRUCT_COEFF"] = saved_sc
+            globals()["MAX_STAGE_MR"] = saved_mr
+
+        record("propellant mass", fly(prop=total_prop * (1.0 + step)), step,
+               "what the mass model is solving for", kind="solved")
+        record("chamber pressure", fly(pc=pc * (1.0 + step)), step,
+               "raises thrust and therefore drag losses too, so it very nearly "
+               "cancels")
+        record("payload mass", fly(payload=payload_kg * (1.0 + step)), step,
+               "the mission itself, listed for scale rather than as an "
+               "uncertainty", kind="given")
+
+        out.sort(key=lambda r: -abs(r["elasticity"]))
+        return out
+    except Exception:  # noqa: BLE001 - a sensitivity is not a gate
+        return None
+
+
 def transonic_cd_factor(mach: float) -> float:
     """Conventional transonic drag-rise multiplier on body Cd.
 

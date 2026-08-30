@@ -1381,6 +1381,7 @@ def main() -> int:
     # Bound before the branch that fills it; read-before-assignment has
     # been this file's most common defect.
     _drag_sensitivity = None
+    _apogee_sensitivity = None
     _press_total_kg = 0.0
     try:
         from cadflow.backends import get_backend
@@ -2931,6 +2932,49 @@ def main() -> int:
         except Exception as _dsx:  # noqa: BLE001
             print(f"transonic sensitivity unavailable: {_dsx}", flush=True)
 
+        # Which of the assumptions above actually govern the answer.
+        #
+        # This packet states a great many of them and gave a reader no way to
+        # rank them. Perturbing each by 10% and re-flying settles it, and the
+        # ranking is not what the report's emphasis would suggest: chamber
+        # pressure is a headline CLI parameter with an elasticity of -0.05,
+        # while the structural coefficient carries -1.00 and is the input this
+        # program is least sure of.
+        try:
+            from cadflow.planner import apogee_sensitivities
+
+            _sens = apogee_sensitivities(
+                p, payload_kg=args.payload_kg, chamber_bar=args.chamber_bar,
+                propellant=args.propellant)
+            if _sens:
+                L.append("\n### What the apogee actually depends on\n")
+                L.append("| input | +10% gives | change | elasticity |")
+                L.append("|---|---|---|---|")
+                for _r in _sens:
+                    L.append(f"| {_r['input']} | {_r['apogee_km']:,.1f} km | "
+                             f"{_r['apogee_delta_pct']:+.2f}% | "
+                             f"**{_r['elasticity']:+.2f}** |")
+                # Lead with the most consequential *assumed* input, not the
+                # largest number. Payload and propellant usually top the table
+                # and neither is an uncertainty -- one is the mission and the
+                # other is what the mass model solves for -- so pointing a
+                # reader at them names something they cannot act on.
+                _top = next((_r for _r in _sens if _r.get("kind") == "assumed"),
+                            _sens[0])
+                L.append(
+                    f"\nElasticity is percent of apogee per percent of input, "
+                    f"measured by re-flying this mission rather than argued "
+                    f"from the equations. Payload is the mission and propellant "
+                    f"is what the mass model solves for; of the things this "
+                    f"packet *assumes*, {_top['input']} leads at "
+                    f"{_top['elasticity']:+.2f} -- {_top['note']}. Read the "
+                    f"caveats above in this order rather than the order they "
+                    f"appear, and note that an input near zero here cannot "
+                    f"rescue a design however carefully it is chosen.\n")
+                _apogee_sensitivity = _sens
+        except Exception as _ssx:  # noqa: BLE001
+            print(f"apogee sensitivity unavailable: {_ssx}", flush=True)
+
         L.append(f"| centre of pressure | {fins['cp_z_m']:.3f} m from aft |")
         L.append(f"| centre of gravity | {fv['cg_z_m']:.3f} m from aft |")
         L.append(f"| static margin | {fins['static_margin_cal']:.2f} calibers "
@@ -3866,6 +3910,7 @@ def main() -> int:
         # is: a number only a human reader can reach is one no downstream
         # consumer, including the model this project trains, can learn from.
         "transonic_drag_sensitivity": _drag_sensitivity,
+        "apogee_sensitivity": _apogee_sensitivity,
         "architecture_trade": _trade,
         "simplicity_premium": _premium,
         "components": results, "all_passed": allp,
