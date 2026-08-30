@@ -88,3 +88,43 @@ def test_a_partial_result_still_counts_as_analysed():
     """
     r = _result(passed=False, stress_dist=None, shell_von_mises_mpa=640.0)
     assert was_not_analysed(r) is False
+
+
+def test_the_flight_analysis_does_not_depend_on_the_coupons():
+    """Eleven findings were gated on a coupon having meshed.
+
+    The flight vehicle is built from the planner's stack long before any
+    component is meshed, and slosh, control authority, tank pressure,
+    interstage buckling, nozzle ambient and the mass budget are all computed
+    from it. They sat inside `if placed:` -- true only when at least one coupon
+    meshed and could be stacked -- so a meshing failure took eleven verdicts
+    about the vehicle with it.
+
+    Running without gmsh produced three findings where a working run produces
+    fourteen. The eleven that vanished were not unavailable; they were never
+    attempted, because something unrelated had failed. That is a gap in the
+    analysis wearing the appearance of an absence of questions.
+
+    Checked structurally rather than by running a packet, so the test is cheap
+    and says which line is responsible.
+    """
+    import re
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "scripts" / "plan_and_verify.py"
+    lines = src.read_text().split("\n")
+
+    guard = next((i for i, l in enumerate(lines)
+                  if l.strip() == "if placed:" and l.startswith("    if")), None)
+    assert guard is None, (
+        f"line {guard + 1} gates the flight-level analysis on the coupons "
+        f"having meshed; only the coupon-stack paragraph may do that")
+
+    # the flight vehicle must still be built before any component is meshed
+    fv_line = next(i for i, l in enumerate(lines)
+                   if re.match(r"\s*fv = flight_vehicle_properties\(", l))
+    placed_line = next(i for i, l in enumerate(lines)
+                       if re.match(r"\s*placed, station = ", l))
+    assert fv_line < placed_line, (
+        "the flight vehicle is built after the coupons, so the checks that "
+        "use it genuinely would depend on them")

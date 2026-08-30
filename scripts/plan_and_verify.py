@@ -1678,24 +1678,43 @@ def main() -> int:
     # run. An empty list says "none were established"; the exception said
     # nothing at all.
     _assembly_findings: list[dict] = []
-    if placed:
-        veh = combine(placed)
-        coupon_stack = dict(veh, length_m=station, sections=len(placed))
-        L.append("\n## Coupon stack (what was analysed)\n")
-        L.append(f"The six analysed parts stacked nose-forward: {station:.3f} m "
-                 f"in {len(placed)} sections, {veh['mass_kg']*1000:.0f} g of "
-                 f"structure, centre of gravity {veh['cg_z_m']:.3f} m from the "
-                 f"aft end, Ixx {veh['Ixx_kg_m2']:.3e} and Izz "
-                 f"{veh['Izz_kg_m2']:.3e} kg m^2.\n")
-        L.append(f"These are **coupons, not the vehicle**. Body radius is "
-                 f"clamped to 50 mm so the parts stay meshable, while this "
-                 f"mission's reference diameter is {2*flight_r*1000:.0f} mm -- a "
-                 f"factor of {flight_r*1000/geo_r_mm:.1f} in radius, so the "
-                 f"coupons carry {veh['mass_kg']*1000:.0f} g against the "
-                 f"{sum(st.struct_mass_kg for st in p.stack):.0f} kg of "
-                 f"structure the planner sized. The stresses and modes above "
-                 f"are about representative sections; the mass properties that "
-                 f"describe the flight vehicle are below.")
+    # Gated on the flight vehicle, not on the coupons.
+    #
+    # This whole block -- fifteen hundred lines and eleven findings -- was
+    # inside `if placed:`, which is true only when at least one *coupon*
+    # meshed and could be stacked. Almost nothing in it needs a coupon. The
+    # flight vehicle is built at line 925 from the planner's stack, long
+    # before any component is meshed, and slosh, control authority, tank
+    # pressure, interstage buckling, nozzle ambient and the mass budget are
+    # all computed from it.
+    #
+    # So a meshing failure took eleven verdicts about the vehicle with it. The
+    # run earlier in this session without gmsh produced three findings where a
+    # working one produces fourteen, and the eleven that vanished were not
+    # unavailable -- they were never attempted, because a coupon had failed.
+    # That is a gap in the analysis masquerading as an absence of questions.
+    #
+    # Only the coupon-stack paragraph genuinely needs `placed`, and it keeps
+    # its own guard.
+    if fv:
+        if placed:
+            veh = combine(placed)
+            coupon_stack = dict(veh, length_m=station, sections=len(placed))
+            L.append("\n## Coupon stack (what was analysed)\n")
+            L.append(f"The six analysed parts stacked nose-forward: {station:.3f} m "
+                     f"in {len(placed)} sections, {veh['mass_kg']*1000:.0f} g of "
+                     f"structure, centre of gravity {veh['cg_z_m']:.3f} m from the "
+                     f"aft end, Ixx {veh['Ixx_kg_m2']:.3e} and Izz "
+                     f"{veh['Izz_kg_m2']:.3e} kg m^2.\n")
+            L.append(f"These are **coupons, not the vehicle**. Body radius is "
+                     f"clamped to 50 mm so the parts stay meshable, while this "
+                     f"mission's reference diameter is {2*flight_r*1000:.0f} mm -- a "
+                     f"factor of {flight_r*1000/geo_r_mm:.1f} in radius, so the "
+                     f"coupons carry {veh['mass_kg']*1000:.0f} g against the "
+                     f"{sum(st.struct_mass_kg for st in p.stack):.0f} kg of "
+                     f"structure the planner sized. The stresses and modes above "
+                     f"are about representative sections; the mass properties that "
+                     f"describe the flight vehicle are below.")
 
         flight_vehicle = {k: v for k, v in fv.items() if k != "sections"}
         flight_vehicle["sections"] = [
