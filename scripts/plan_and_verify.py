@@ -217,7 +217,9 @@ def _engine_limits() -> tuple[float, float]:
         return 90.0, 25.0
 
 
-def engine_thermal_findings(thermal: dict | None) -> list[dict]:
+def engine_thermal_findings(thermal: dict | None,
+                            unavailable: str | None = None,
+                            applies: bool = True) -> list[dict]:
     """Does the engine survive its own heat, and is the answer established?
 
     The packet computed both of these and printed them in a table -- including
@@ -232,6 +234,26 @@ def engine_thermal_findings(thermal: dict | None) -> list[dict]:
     there and this one was never offered the chance.
     """
     if not thermal:
+        # Three reasons for no thermal numbers, and they are not the same.
+        #
+        # The analysis failed to run: that is an open question and has to be
+        # said, because otherwise the checks vanish and the packet reads as
+        # though the engine had nothing to answer for.
+        #
+        # The propellant has no chamber to model -- a cast grain is not a
+        # regeneratively cooled engine -- in which case there is genuinely
+        # nothing to report, the same way a solid has no slosh mode.
+        if unavailable:
+            return [{
+                "check": "engine thermal analysis",
+                "passed": False,
+                "detail": (
+                    f"the throat heat flux and cooling closure were not "
+                    f"evaluated: {unavailable}. Both are checks this packet "
+                    f"normally makes, and their absence here is a gap in the "
+                    f"analysis rather than an engine with nothing to answer "
+                    f"for"),
+                "severity": "unverified"}]
         return []
     flux_limit, margin_limit = _engine_limits()
     out: list[dict] = []
@@ -1497,6 +1519,7 @@ def main() -> int:
     # that. The throat is the worst place on the vehicle: densest gas, nearly
     # chamber temperature, smallest area.
     thermal = None
+    _thermal_unavailable = None
     try:
         from cadflow.combustion import COMBINATIONS, REFERENCE, chamber_equilibrium
         from cadflow.thermal import (chamber_heat_load, exhaust_thermal_power,
@@ -1604,6 +1627,14 @@ def main() -> int:
                          f"because it is a harder constraint than any structural "
                          f"margin in the table below.")
     except Exception as exc:  # noqa: BLE001 - thermal is an addition, not a gate
+        # Recorded in the packet, not only on stdout.
+        #
+        # Without cantera this printed one line to the console and the two
+        # engine-thermal findings simply did not appear. A reader kept a packet
+        # with fifteen passing checks and nothing saying the throat heat flux
+        # and the cooling closure had never been evaluated -- a gap in the
+        # analysis wearing the appearance of an absence of questions.
+        _thermal_unavailable = f"{type(exc).__name__}: {exc}"
         print(f"thermal analysis unavailable: {exc}", flush=True)
 
     L.append("## Component verification\n")
@@ -4017,7 +4048,11 @@ def main() -> int:
 
     # Does the engine survive its own heat? Computed since the thermal section
     # was written, printed in a table, and never once judged.
-    _assembly_findings.extend(engine_thermal_findings(thermal))
+    # _has_liquid, not a new predicate: a cast grain has no chamber to model
+    # for the same reason it has no ullage, and this file already decides that
+    # in one place.
+    _assembly_findings.extend(engine_thermal_findings(
+        thermal, unavailable=_thermal_unavailable, applies=_has_liquid))
 
     # What the wind does to the incidence the loads were sized at.
     _w_finding = wind_incidence_finding(

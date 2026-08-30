@@ -152,3 +152,41 @@ def test_every_finding_is_shaped_like_a_finding():
             assert set(f) == {"check", "passed", "detail", "severity"}
             assert f["severity"] in ("pass", "fail", "unverified")
             assert f["passed"] == (f["severity"] == "pass")
+
+
+def test_an_analysis_that_could_not_run_is_reported_not_omitted():
+    """Silence and "nothing to answer for" are different claims.
+
+    Without cantera the two engine-thermal findings simply did not appear, and
+    the reason went to stdout. A reader kept a packet with fifteen passing
+    checks and nothing saying the throat heat flux and cooling closure had
+    never been evaluated -- a gap in the analysis wearing the appearance of an
+    absence of questions.
+    """
+    out = engine_thermal_findings(
+        None, unavailable="ImportError: No module named 'cantera'")
+    assert len(out) == 1
+    assert out[0]["severity"] == "unverified"
+    assert out[0]["passed"] is False
+    assert "cantera" in out[0]["detail"]
+
+
+def test_a_propellant_with_no_chamber_reports_nothing():
+    """A cast grain is not a regeneratively cooled engine.
+
+    The same reasoning that gives a solid no ullage and no slosh mode: there
+    is genuinely nothing to report, so reporting an open question would be
+    inventing one.
+    """
+    assert engine_thermal_findings(None, unavailable=None) == []
+    assert engine_thermal_findings(None, unavailable=None,
+                                   applies=False) == []
+
+
+def test_a_working_analysis_is_unaffected_by_the_new_arguments():
+    """The normal path must be untouched by the gap-reporting."""
+    plain = engine_thermal_findings(_thermal())
+    with_args = engine_thermal_findings(_thermal(), unavailable=None,
+                                        applies=True)
+    assert plain == with_args
+    assert len(plain) == 2
