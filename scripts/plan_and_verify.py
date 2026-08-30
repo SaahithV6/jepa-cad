@@ -3315,7 +3315,39 @@ def main() -> int:
     # difference is invisible in the findings.
     if design_history:
         _steps = [h for h in design_history if h.get("note")]
-        if not _steps:
+
+        # The knob trajectory is computed before either branch, because the
+        # branch condition was the bug.
+        #
+        # _knob_span already reads the unannotated iteration entries -- the
+        # comment below records that being fixed once, after a 200 bar request
+        # was quietly built at 153. But the whole block sat inside `if _steps`,
+        # so a loop that moved knobs without annotating any step rendered the
+        # "Nothing" branch instead. 1 kg to 400 km doubled chamber pressure
+        # from 55 to 110, halved thrust-to-weight, added a stage and cut peak
+        # acceleration from 25 g to 4.4 g, and the packet said the loop
+        # "converged without needing to move a single knob". The lookup was
+        # corrected and the branch that reaches it was not.
+        def _knob_span(key):
+            vals = [h[key] for h in (design_history or []) if key in h]
+            return (vals[0], vals[-1]) if len(vals) >= 2 else (None, None)
+
+        def _fmt_knob(v):
+            if isinstance(v, (list, tuple)):
+                return "[" + ", ".join(f"{float(x):.2f}" for x in v) + "]"
+            return f"{float(v):.4g}"
+
+        _knob_rows = []
+        for _k, _label in (("chamber_bar", "chamber pressure, bar"),
+                           ("twr", "thrust-to-weight by stage"),
+                           ("stages", "stage count")):
+            _a, _b = _knob_span(_k)
+            if _a is not None and _b is not None and _a != _b:
+                _knob_rows.append(
+                    f"| knobs | {_label} moved from {_fmt_knob(_a)} to "
+                    f"{_fmt_knob(_b)} to satisfy a constraint | -- |")
+
+        if not _steps and not _knob_rows:
             # Say so, rather than rendering nothing.
             #
             # An absent section is ambiguous between "the loop changed nothing"
@@ -3325,12 +3357,17 @@ def main() -> int:
             # stating -- it is the difference between a design that was right
             # and one that was made right.
             L.append("\n## What the design loop changed\n")
-            L.append("\nNothing. The loop converged without needing to move a "
-                     "single knob, so this design is as first evaluated rather "
-                     "than as repaired. That is a stronger claim than a clean "
+            # Says what it observed, not what it assumes followed from it.
+            # This asserted "the loop converged" regardless of whether it had;
+            # the 1 kg to 400 km design did not converge and was told it had.
+            L.append("\nNothing. The loop moved no knob and annotated no "
+                     "repair, so this design is as first evaluated rather than "
+                     "as repaired. That is a stronger claim than a clean "
                      "verdict reached after several interventions, and the "
-                     "distinction is invisible in the findings alone.\n")
-        if _steps:
+                     "distinction is invisible in the findings alone. Whether "
+                     "it converged is a separate question, answered by the "
+                     "status above.\n")
+        if _steps or _knob_rows:
             L.append("\n## What the design loop changed\n")
             L.append("| step | change | gross |")
             L.append("|---|---|---|")
@@ -3358,26 +3395,13 @@ def main() -> int:
             # entries -- which is precisely why they were invisible in the first
             # place, and why looking for them in the annotated ones repeated the
             # original mistake.
-            def _knob_span(key):
-                vals = [h[key] for h in (design_history or []) if key in h]
-                return (vals[0], vals[-1]) if len(vals) >= 2 else (None, None)
-
-            for _k, _label in (("chamber_bar", "chamber pressure, bar"),
-                               ("twr", "thrust-to-weight by stage")):
-                _a, _b = _knob_span(_k)
-                if _a is not None and _b is not None and _a != _b:
-                    # Rounded. A report for a person should not print sixteen
-                    # significant figures of a thrust-to-weight ratio; the
-                    # precision is noise and it buries the change it is meant
-                    # to show.
-                    def _fmt(v):
-                        if isinstance(v, (list, tuple)):
-                            return "[" + ", ".join(f"{float(x):.2f}"
-                                                   for x in v) + "]"
-                        return f"{float(v):.4g}"
-
-                    L.append(f"| knobs | {_label} moved from {_fmt(_a)} to "
-                             f"{_fmt(_b)} to satisfy a constraint | -- |")
+            # Rounded when formatted: a report for a person should not print
+            # sixteen significant figures of a thrust-to-weight ratio, because
+            # the precision is noise and it buries the change it is meant to
+            # show. Computed above, so the rows exist whether or not any step
+            # carried a note.
+            for _row in _knob_rows:
+                L.append(_row)
             _tried = [a for _h in _steps for a in (_h.get("alternatives") or [])]
             for _a in _tried:
                 L.append(f"\n- also tried: {_a}")

@@ -301,3 +301,44 @@ def test_a_failing_cross_check_reaches_the_status(packet):
     assert packet.get("status") == "FAILED", (
         f"{len(fails)} finding(s) failed and the status reads "
         f"{packet.get('status')}")
+
+
+def test_a_packet_that_says_nothing_changed_had_nothing_change(packet):
+    """The loop's account of itself must not deny its own repairs.
+
+    The section rendered only history entries carrying a note, and the repair
+    loop records knob values in unannotated iteration entries. A design where
+    every change was unannotated therefore printed "Nothing. The loop converged
+    without needing to move a single knob" -- while 1 kg to 400 km had doubled
+    chamber pressure from 55 to 110, halved thrust-to-weight, added a stage and
+    cut peak acceleration from 25 g to 4.4 g, and had not converged.
+
+    The lookup that reads unannotated entries was fixed once before, after a
+    200 bar request was quietly built at 153. The branch that reaches it was
+    not, so the same defect survived one level up.
+    """
+    newest = max(PACKETS, key=lambda p: p.stat().st_mtime)
+    md = list(newest.parent.glob("*.md"))
+    if not md:
+        pytest.skip("packet has no markdown report")
+    text = md[0].read_text()
+    if "without needing to move a single knob" not in text:
+        pytest.skip("this packet reports repairs rather than claiming none")
+    # If it claims nothing moved, no knob row may appear anywhere.
+    assert "moved from" not in text, (
+        "the report claims the loop moved no knob while listing knobs it moved")
+
+
+def test_the_nothing_message_does_not_assert_convergence(packet):
+    """Whether the loop converged is the status field's answer, not this one.
+
+    The message asserted "the loop converged" unconditionally, so a design that
+    ran out of iterations was told it had converged cleanly.
+    """
+    newest = max(PACKETS, key=lambda p: p.stat().st_mtime)
+    md = list(newest.parent.glob("*.md"))
+    if not md:
+        pytest.skip("packet has no markdown report")
+    text = md[0].read_text()
+    assert "The loop converged without needing" not in text, (
+        "the design-loop section asserts convergence it has not established")
