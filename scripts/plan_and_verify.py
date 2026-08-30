@@ -3056,6 +3056,40 @@ def main() -> int:
                             if f["severity"] == "unverified"]
     allp = (_components_ok and not _components_unanalysed
             and not _assembly_fails and not _assembly_unverified)
+    # Does the skin survive its own flight?
+    #
+    # The thermal gate lives inside autodesign.evaluate, so a packet run without
+    # --autodesign never reaches it: 100 kg to 300 km comes out on al-6061-t6,
+    # rated to 420 K, at a peak skin temperature of 660 K. The packet noticed
+    # only enough to re-derive a lower allowable and print "3 caveats" -- it
+    # reduced the strength of an alloy that is not there at that temperature.
+    #
+    # This belongs in the packet rather than the design loop. A verification
+    # document should establish that the vehicle it describes can fly, not
+    # inherit that from whichever optional path happened to run.
+    try:
+        from cadflow.autodesign import _material as _mat_for_skin
+
+        _peak_k = float(p.trajectory.get("max_skin_temp_k") or 0.0)
+        _rating_k = float(_mat_for_skin(skin_material).max_service_temp_k)
+        if _peak_k > 0 and _rating_k > 0:
+            _survives = _peak_k <= _rating_k
+            _assembly_findings.append({
+                "check": "skin survives its own peak temperature",
+                "passed": bool(_survives),
+                "detail": (
+                    f"{skin_material} is rated to {_rating_k:.0f} K and the "
+                    f"skin reaches {_peak_k:.0f} K"
+                    + ("" if _survives else
+                       f" -- {_peak_k - _rating_k:.0f} K beyond it. A reduced "
+                       f"allowable does not describe an alloy that is not "
+                       f"there at this temperature; the vehicle needs a more "
+                       f"refractory skin or thermal protection")),
+                "severity": "pass" if _survives else "fail"})
+    except Exception as _texc:  # noqa: BLE001
+        print(f"skin survival check unavailable: {_texc}", flush=True)
+
+
     # Recount the findings after everything has been appended.
     #
     # _assembly_fails was computed two hundred lines above, before the

@@ -1,0 +1,796 @@
+{
+  "specification": "deliver 100 kg payload to 300 km apogee using lox/rp1 at 55 bar chamber pressure",
+  "stages": 2,
+  "split": [
+    0.5,
+    0.5
+  ],
+  "gross_kg": 520.7117356248294,
+  "achieved_km": 299.0797532261107,
+  "error_pct": 0.30674892462976305,
+  "rationale": [
+    "mission needs about 3.20 km/s; at Isp 325 s a single stage would need mass ratio 2.73",
+    "that exceeds the 2.70 a stage can close, so at least 2 stages are required",
+    "2 stage(s) closes the mission at 520.7 kg gross; simpler architectures are preferred so this is selected"
+  ],
+  "components": [
+    {
+      "name": "nose cone",
+      "why": "drag plus normal force at max-Q, 1.5 ultimate",
+      "load_n": 212.47441905694114,
+      "first_mode_hz": 2947.928,
+      "mass_properties": {
+        "mass_kg": 0.02828968706332017,
+        "volume_m3": 1.0477661875303766e-05,
+        "Ixx_kg_m2": 2.4280692077804558e-05,
+        "Iyy_kg_m2": 2.428069207780434e-05,
+        "Izz_kg_m2": 2.1138456172123326e-05,
+        "cx_m": 4.982504350976927e-17,
+        "cy_m": -1.9118265719228888e-17,
+        "cz_m": 0.021492526641616584
+      },
+      "geometry": {
+        "body_radius_mm": 27.73229244079571,
+        "body_height_mm": 33.27875092895485,
+        "nose_radius_mm": 27.73229244079571,
+        "nose_height_mm": 44.37166790527314,
+        "fin_span_mm": 0.0,
+        "fin_thickness_mm": 4.0,
+        "fin_chord_mm": 55.46458488159142,
+        "fillet_radius_mm": 2.5,
+        "wall_thickness_mm": 0.8,
+        "cl_max_mm": 1.1199999999999999,
+        "cl_min_mm": 0.26666666666666666
+      },
+      "error": null,
+      "mesh_was_hull": false,
+      "mesh_was_coarsened": false,
+      "stress_dist": {
+        "median": 1.5453469755507079,
+        "p95": 1.7278316836885486,
+        "p99": 2.214258936322236,
+        "max": 4.231289147361224,
+        "n": 27893,
+        "frac_over_yield": 0.0
+      },
+      "shell_von_mises_mpa": 1.7278316836885486,
+      "coupon_passed": true,
+      "coupon_margin": 108.62169143660083,
+      "wall_mm": 0.8,
+      "wall_mass_kg": 0.012525250145410389,
+      "wall_driver": "minimum gauge",
+      "wall_capped": false,
+      "buckling_margin": 570.0731863972884,
+      "passed": true
+    },
+    {
+      "name": "thrust structure",
+      "why": "engine thrust into the aft ring",
+      "load_n": 29872.660791666614,
+      "first_mode_hz": 6608.09,
+      "mass_properties": {
+        "mass_kg": 0.030977228960859124,
+        "volume_m3": 1.1473047763281157e-05,
+        "Ixx_kg_m2": 1.669897131688699e-05,
+        "Iyy_kg_m2": 1.6698971316886706e-05,
+        "Izz_kg_m2": 2.258781687567421e-05,
+        "cx_m": -3.25016364806153e-17,
+        "cy_m": -9.147441810939843e-18,
+        "cz_m": 0.0062397657991789994
+      },
+      "geometry": {
+        "body_radius_mm": 27.73229244079571,
+        "body_height_mm": 33.27875092895485,
+        "nose_radius_mm": 27.73229244079571,
+        "nose_height_mm": 13.866146220397855,
+        "fin_span_mm": 0.0,
+        "fin_thickness_mm": 6.5,
+        "fin_chord_mm": 55.46458488159142,
+        "fillet_radius_mm": 2.5,
+        "wall_thickness_mm": 1.478346177887242,
+        "cl_max_mm": 2.069684649042139,
+        "cl_min_mm": 0.4927820592957473
+      },
+      "error": null,
+      "mesh_was_hull": false,
+      "mesh_was_coarsened": false,
+      "stress_dist": {
+        "median": 111.08908900283546,
+        "p95": 163.64245965019285,
+        "p99": 257.38222921665977,
+        "max": 585.8611084771885,
+        "n": 5646,
+        "frac_over_yield": 0.006376195536663124
+      },
+      "shell_von_mises_mpa": 163.64245965019285,
+      "coupon_passed": true,
+      "coupon_margin": 1.1468906077383005,
+      "wall_mm": 1.478346177887242,
+      "wall_mass_kg": 0.02314581959943634,
+      "wall_driver": "strength",
+      "wall_capped": false,
+      "buckling_margin": 15.067284198093843,
+      "passed": true
+    },
+    {
+      "name": "fin set",
+      "why": "one fin's share of fin normal force at 5 deg, 1.5 ultimate",
+      "load_n": 200.0,
+      "first_mode_hz": 1117.648,
+      "mass_properties": {
+        "mass_kg": 0.04674807197955233,
+        "volume_m3": 1.731410073316753e-05,
+        "Ixx_kg_m2": 2.8342527824139557e-05,
+        "Iyy_kg_m2": 5.118501025855024e-05,
+        "Izz_kg_m2": 4.343640236132613e-05,
+        "cx_m": 0.01794598618530322,
+        "cy_m": -0.0010450889403222161,
+        "cz_m": 0.014666793983082477
+      },
+      "geometry": {
+        "body_radius_mm": 27.73229244079571,
+        "body_height_mm": 55.46458488159142,
+        "nose_radius_mm": 27.73229244079571,
+        "nose_height_mm": 19.412604708556994,
+        "fin_span_mm": 35.03401309399095,
+        "fin_thickness_mm": 5.0,
+        "fin_chord_mm": 55.46458488159142,
+        "fillet_radius_mm": 2.5,
+        "wall_thickness_mm": 0.8,
+        "cl_max_mm": 1.1199999999999999,
+        "cl_min_mm": 0.26666666666666666
+      },
+      "error": null,
+      "mesh_was_hull": false,
+      "mesh_was_coarsened": false,
+      "stress_dist": {
+        "median": 3.541334817997673,
+        "p95": 12.02685873099485,
+        "p99": 25.714251427266944,
+        "max": 162.18190057797972,
+        "n": 32494,
+        "frac_over_yield": 0.0
+      },
+      "shell_von_mises_mpa": 12.02685873099485,
+      "coupon_passed": true,
+      "coupon_margin": 15.605072296752198,
+      "wall_mm": 0.8,
+      "wall_mass_kg": 0.02087541690901732,
+      "wall_driver": "minimum gauge",
+      "wall_capped": false,
+      "buckling_margin": 605.6298454985158,
+      "passed": true
+    },
+    {
+      "name": "stage 1 tank",
+      "why": "carries 162.1 kg propellant at 4.7 g",
+      "load_n": 23921.5924276401,
+      "first_mode_hz": 2459.127,
+      "mass_properties": {
+        "mass_kg": 0.06424309772807481,
+        "volume_m3": 2.3793739899286964e-05,
+        "Ixx_kg_m2": 9.804144340967313e-05,
+        "Iyy_kg_m2": 9.804144340967239e-05,
+        "Izz_kg_m2": 4.734396598679573e-05,
+        "cx_m": -3.4554601919783355e-17,
+        "cy_m": -2.5202290808658702e-18,
+        "cz_m": 0.010399609665298385
+      },
+      "geometry": {
+        "body_radius_mm": 27.73229244079571,
+        "body_height_mm": 97.06302354278499,
+        "nose_radius_mm": 27.73229244079571,
+        "nose_height_mm": 22.18583395263657,
+        "fin_span_mm": 0.0,
+        "fin_thickness_mm": 5.5,
+        "fin_chord_mm": 55.46458488159142,
+        "fillet_radius_mm": 2.5,
+        "wall_thickness_mm": 1.1838381247994993,
+        "cl_max_mm": 1.657373374719299,
+        "cl_min_mm": 0.3946127082664998
+      },
+      "error": null,
+      "mesh_was_hull": false,
+      "mesh_was_coarsened": false,
+      "stress_dist": {
+        "median": 119.19610226129285,
+        "p95": 135.28762753534065,
+        "p99": 173.2877388629613,
+        "max": 379.5723131462436,
+        "n": 20156,
+        "frac_over_yield": 0.0001488390553681286
+      },
+      "shell_von_mises_mpa": 135.28762753534065,
+      "coupon_passed": true,
+      "coupon_margin": 1.3872665477186605,
+      "wall_mm": 1.1838381247994993,
+      "wall_mass_kg": 0.05405993776745367,
+      "wall_driver": "strength",
+      "wall_capped": false,
+      "buckling_margin": 11.735526174371275,
+      "passed": true
+    },
+    {
+      "name": "interstage 1/2",
+      "why": "transmits lower-stage thrust to the stage above",
+      "load_n": 23921.5924276401,
+      "first_mode_hz": 4756.007,
+      "mass_properties": {
+        "mass_kg": 0.030987847139424353,
+        "volume_m3": 1.147698042200902e-05,
+        "Ixx_kg_m2": 1.976446284318256e-05,
+        "Iyy_kg_m2": 1.976446284318224e-05,
+        "Izz_kg_m2": 2.2836501240689762e-05,
+        "cx_m": 3.978105072083839e-17,
+        "cy_m": -4.008747329531461e-18,
+        "cz_m": 0.007626380421218743
+      },
+      "geometry": {
+        "body_radius_mm": 27.73229244079571,
+        "body_height_mm": 41.59843866119357,
+        "nose_radius_mm": 27.73229244079571,
+        "nose_height_mm": 16.639375464477425,
+        "fin_span_mm": 0.0,
+        "fin_thickness_mm": 5.5,
+        "fin_chord_mm": 55.46458488159142,
+        "fillet_radius_mm": 2.5,
+        "wall_thickness_mm": 1.1838381247994993,
+        "cl_max_mm": 1.657373374719299,
+        "cl_min_mm": 0.3946127082664998
+      },
+      "error": null,
+      "mesh_was_hull": false,
+      "mesh_was_coarsened": false,
+      "stress_dist": {
+        "median": 115.21726629742955,
+        "p95": 152.3860300463117,
+        "p99": 200.10652412827247,
+        "max": 473.2390465028853,
+        "n": 10050,
+        "frac_over_yield": 0.0026865671641791043
+      },
+      "shell_von_mises_mpa": 152.3860300463117,
+      "coupon_passed": true,
+      "coupon_margin": 1.2316089601058713,
+      "wall_mm": 1.1838381247994993,
+      "wall_mass_kg": 0.023168544757480144,
+      "wall_driver": "strength",
+      "wall_capped": false,
+      "buckling_margin": 11.735526174371275,
+      "passed": true
+    },
+    {
+      "name": "stage 2 tank",
+      "why": "carries 162.1 kg propellant at 6.3 g",
+      "load_n": 19139.874405690378,
+      "first_mode_hz": 2474.461,
+      "mass_properties": {
+        "mass_kg": 0.05151120948048046,
+        "volume_m3": 1.9078225733511282e-05,
+        "Ixx_kg_m2": 7.584569462382233e-05,
+        "Iyy_kg_m2": 7.58456946238214e-05,
+        "Izz_kg_m2": 3.2205392594051426e-05,
+        "cx_m": -1.2013311303062973e-16,
+        "cy_m": -6.01492791062919e-18,
+        "cz_m": 0.010455074250180035
+      },
+      "geometry": {
+        "body_radius_mm": 25.513709045532053,
+        "body_height_mm": 97.06302354278499,
+        "nose_radius_mm": 25.513709045532053,
+        "nose_height_mm": 22.18583395263657,
+        "fin_span_mm": 0.0,
+        "fin_thickness_mm": 5.5,
+        "fin_chord_mm": 55.46458488159142,
+        "fillet_radius_mm": 2.5,
+        "wall_thickness_mm": 1.0295643394265293,
+        "cl_max_mm": 1.441390075197141,
+        "cl_min_mm": 0.3431881131421764
+      },
+      "error": null,
+      "mesh_was_hull": false,
+      "mesh_was_coarsened": false,
+      "stress_dist": {
+        "median": 117.70323182766916,
+        "p95": 129.1711988721604,
+        "p99": 150.61121117484964,
+        "max": 226.46861034425942,
+        "n": 23948,
+        "frac_over_yield": 0.0
+      },
+      "shell_von_mises_mpa": 129.1711988721604,
+      "coupon_passed": true,
+      "coupon_margin": 1.4529554702495657,
+      "wall_mm": 1.0295643394265293,
+      "wall_mass_kg": 0.04325382695062395,
+      "wall_driver": "strength",
+      "wall_capped": false,
+      "buckling_margin": 11.010721422856811,
+      "passed": true
+    }
+  ],
+  "all_passed": false,
+  "components_passed": true,
+  "assembly_findings": [
+    {
+      "check": "skin buckling",
+      "passed": true,
+      "detail": "interaction 0.44, margin 2.30 governed by compression",
+      "severity": "pass"
+    },
+    {
+      "check": "tank wall under pressure",
+      "passed": true,
+      "detail": "hoop 129 MPa, von Mises 116 MPa against 188 allowable; net axial +34 MPa so the wall is in tension; 8.2 kg of helium and bottles charged to the mass closure below",
+      "severity": "pass"
+    },
+    {
+      "check": "each stage can afford its own tankage",
+      "passed": true,
+      "detail": "worst stage uses 9% of its structural allowance for tankage",
+      "severity": "pass"
+    },
+    {
+      "check": "interstage buckling, unpressurised",
+      "passed": true,
+      "detail": "1 dry section(s), worst margin 2.66 governed by the shell mode",
+      "severity": "pass"
+    },
+    {
+      "check": "slosh / pitch-mode separation",
+      "passed": true,
+      "detail": "slosh 3.05 Hz against pitch 2.03 Hz, ratio 1.50 against 5.0 required at a bare-tank damping of 0.0005; 1 ring baffle(s) 29 mm wide raise damping to 0.053, which drops the requirement to 1.5 and costs 0.15 kg",
+      "severity": "pass"
+    },
+    {
+      "check": "flexible mode stabilisation",
+      "passed": false,
+      "detail": "slosh below crossover; phase stabilisation required and not verified here -- peak amplification Q = 9 (broad); routine: the peak is low enough that a conventional autopilot with adequate phase margin rolls over it",
+      "severity": "unverified"
+    },
+    {
+      "check": "thrust vector control authority",
+      "passed": true,
+      "detail": "7.9 deg required against 8.0 available",
+      "severity": "pass"
+    },
+    {
+      "check": "stage separation clearance",
+      "passed": true,
+      "detail": "1 separation(s), longest coast to plume clearance 0.48 s",
+      "severity": "pass"
+    },
+    {
+      "check": "nozzle sized for its ignition ambient",
+      "passed": false,
+      "detail": "stage 2 nozzle is marginally attached: eps 30 against a limit of 31.2, a 0.96 utilisation. The separation criterion is itself good to about 25%, so this is inside its uncertainty; stage 2 was sized for a thrust-to-weight of 3.00 and flies at 2.65, -12%. The throat was sized at 0.00 kPa for a stage that ignites at 8 km, where ambient is 39.63 kPa",
+      "severity": "fail"
+    },
+    {
+      "check": "mass budget holds the vehicle",
+      "passed": true,
+      "detail": "skin as drawn 38.1 kg + engine 39.1 kg + pressurisation 8.2 kg = 85.7 kg against a 96.6 kg budget, slack +10.9 kg",
+      "severity": "pass"
+    },
+    {
+      "check": "flight barrel stress",
+      "passed": true,
+      "detail": "768 shell elements at 221 mm radius: 16.7 MPa against a 188 MPa allowable, +0.6% from closed form; worst of 2 per-stage barrels 17.3 MPa",
+      "severity": "pass"
+    },
+    {
+      "check": "skin survives its own peak temperature",
+      "passed": false,
+      "detail": "al-6061-t6 is rated to 420 K and the skin reaches 660 K -- 240 K beyond it. A reduced allowable does not describe an alloy that is not there at this temperature; the vehicle needs a more refractory skin or thermal protection",
+      "severity": "fail"
+    }
+  ],
+  "assembly_passed": false,
+  "assembly_unverified": [
+    "flexible mode stabilisation"
+  ],
+  "self_consistency": [
+    {
+      "check": "gross mass equals the stack it lists",
+      "ok": true,
+      "got": 520.7117356248294,
+      "want": 520.7117356248294,
+      "detail": "",
+      "kind": "mass"
+    },
+    {
+      "check": "flight vehicle mass equals gross",
+      "ok": true,
+      "got": 520.7117356248294,
+      "want": 520.7117356248294,
+      "detail": "",
+      "kind": "mass"
+    },
+    {
+      "check": "every stage shares one structural coefficient",
+      "ok": true,
+      "got": 0.2295933199372173,
+      "want": 0.2295933199372173,
+      "detail": "a stage out of step means the repair reached some and not others",
+      "kind": "coefficient"
+    },
+    {
+      "check": "nose cone weighed in al-6061-t6",
+      "ok": true,
+      "got": 2700.0,
+      "want": 2700.0,
+      "detail": "2700 kg/m3 against 2700 for the alloy the design selected",
+      "kind": "density"
+    },
+    {
+      "check": "thrust structure weighed in al-6061-t6",
+      "ok": true,
+      "got": 2700.0,
+      "want": 2700.0,
+      "detail": "2700 kg/m3 against 2700 for the alloy the design selected",
+      "kind": "density"
+    },
+    {
+      "check": "fin set weighed in al-6061-t6",
+      "ok": true,
+      "got": 2700.0,
+      "want": 2700.0,
+      "detail": "2700 kg/m3 against 2700 for the alloy the design selected",
+      "kind": "density"
+    },
+    {
+      "check": "stage 1 tank weighed in al-6061-t6",
+      "ok": true,
+      "got": 2700.0,
+      "want": 2700.0,
+      "detail": "2700 kg/m3 against 2700 for the alloy the design selected",
+      "kind": "density"
+    },
+    {
+      "check": "interstage 1/2 weighed in al-6061-t6",
+      "ok": true,
+      "got": 2700.0,
+      "want": 2700.0,
+      "detail": "2700 kg/m3 against 2700 for the alloy the design selected",
+      "kind": "density"
+    },
+    {
+      "check": "stage 2 tank weighed in al-6061-t6",
+      "ok": true,
+      "got": 2700.0,
+      "want": 2700.0,
+      "detail": "2700 kg/m3 against 2700 for the alloy the design selected",
+      "kind": "density"
+    },
+    {
+      "check": "apogee_km used is the apogee_km requested",
+      "ok": true,
+      "got": 300.0,
+      "want": 300.0,
+      "detail": "asked for 300.0, the design used 300.0",
+      "kind": "provenance"
+    },
+    {
+      "check": "chamber_bar used is the chamber_bar requested",
+      "ok": true,
+      "got": 55.0,
+      "want": 55.0,
+      "detail": "asked for 55.0, the design used 55.0",
+      "kind": "provenance"
+    },
+    {
+      "check": "payload_kg used is the payload_kg requested",
+      "ok": true,
+      "got": 100.0,
+      "want": 100.0,
+      "detail": "asked for 100.0, the design used 100.0",
+      "kind": "provenance"
+    },
+    {
+      "check": "propellant used is the propellant requested",
+      "ok": true,
+      "got": 0.0,
+      "want": 0.0,
+      "detail": "asked for 'lox_rp1', the design used 'lox_rp1'",
+      "kind": "provenance"
+    },
+    {
+      "check": "stage count matches the split it was built from",
+      "ok": true,
+      "got": 2.0,
+      "want": 2.0,
+      "detail": "",
+      "kind": "architecture"
+    },
+    {
+      "check": "apogee error matches the apogee it is computed from",
+      "ok": true,
+      "got": 0.30674892462976305,
+      "want": 0.30674892462976305,
+      "detail": "299.1 km against 300 requested",
+      "kind": "mission"
+    },
+    {
+      "check": "normal force slope is the sum of its parts",
+      "ok": true,
+      "got": 5.854026309726118,
+      "want": 5.854026309726118,
+      "detail": "",
+      "kind": "stability"
+    },
+    {
+      "check": "centre of pressure is the weighted mean of its contributors",
+      "ok": true,
+      "got": 0.8759036592549659,
+      "want": 0.8759036592549659,
+      "detail": "",
+      "kind": "stability"
+    },
+    {
+      "check": "static margin matches the stations it is measured between",
+      "ok": true,
+      "got": 0.8999999999999995,
+      "want": 0.8999999999999995,
+      "detail": "the fin trade moves this; a stale margin means the trade reached the fins and not the report",
+      "kind": "stability"
+    },
+    {
+      "check": "nozzle meets stage 1 tank without overlap or gap",
+      "ok": true,
+      "got": 0.0,
+      "want": 0.0,
+      "detail": "nozzle ends at 0.000 m, stage 1 tank starts at 0.000 m",
+      "kind": "geometry"
+    },
+    {
+      "check": "stage 1 tank meets interstage 1/2 without overlap or gap",
+      "ok": true,
+      "got": 1.0332236257801801,
+      "want": 1.0332236257801801,
+      "detail": "stage 1 tank ends at 1.033 m, interstage 1/2 starts at 1.033 m",
+      "kind": "geometry"
+    },
+    {
+      "check": "interstage 1/2 meets stage 2 tank without overlap or gap",
+      "ok": true,
+      "got": 1.1703928993207282,
+      "want": 1.1703928993207282,
+      "detail": "interstage 1/2 ends at 1.170 m, stage 2 tank starts at 1.170 m",
+      "kind": "geometry"
+    },
+    {
+      "check": "stage 2 tank meets nose cone without overlap or gap",
+      "ok": true,
+      "got": 2.3911202454693345,
+      "want": 2.3911202454693345,
+      "detail": "stage 2 tank ends at 2.391 m, nose cone starts at 2.391 m",
+      "kind": "geometry"
+    }
+  ],
+  "status": "FAILED",
+  "struct_coeff_used": 0.2295933199372173,
+  "struct_coeff_default": 0.14,
+  "struct_coeff_solved": 0.22885131104412684,
+  "coupon_stack": {
+    "mass_kg": 0.25275714235171126,
+    "cg_x_m": 0.0033191554791643266,
+    "cg_y_m": -0.00019329183956050402,
+    "cg_z_m": 0.23384839441574007,
+    "Ixx_kg_m2": 0.005222596972263806,
+    "Iyy_kg_m2": 0.0052576688764570615,
+    "Izz_kg_m2": 0.00020186118760554596,
+    "length_m": 0.4964080346902432,
+    "sections": 6
+  },
+  "flight_vehicle": {
+    "mass_kg": 520.7117356248294,
+    "cg_x_m": 0.0,
+    "cg_y_m": 0.0,
+    "cg_z_m": 1.2741370340501053,
+    "Ixx_kg_m2": 284.86024495405553,
+    "Iyy_kg_m2": 284.86024495405553,
+    "Izz_kg_m2": 12.743762475551968,
+    "length_m": 2.5089287791105153,
+    "radius_m": 0.22124076377507754,
+    "section_extents": [
+      [
+        "stage 1",
+        0.0,
+        1.0332236257801801,
+        210.35586781241471
+      ],
+      [
+        "stage 2",
+        1.0332236257801801,
+        2.0664472515603602,
+        210.35586781241471
+      ],
+      [
+        "payload",
+        2.0664472515603602,
+        2.5089287791105153,
+        100.0
+      ]
+    ],
+    "sections": [
+      {
+        "name": "stage 1",
+        "mass_kg": 210.35586781241471,
+        "station_z_m": 0.5166118128900901
+      },
+      {
+        "name": "stage 2",
+        "mass_kg": 210.35586781241471,
+        "station_z_m": 1.5498354386702702
+      },
+      {
+        "name": "payload",
+        "mass_kg": 100.0,
+        "station_z_m": 2.287688015335438
+      }
+    ]
+  },
+  "stability": {
+    "span_m": 0.27949192557981806,
+    "root_chord_m": 0.4424815275501551,
+    "tip_chord_m": 0.22124076377507754,
+    "sweep_m": 0.26548891653009304,
+    "n_fins": 4,
+    "static_margin_cal": 0.8999999999999995,
+    "target_margin_cal": 0.8999999999999997,
+    "met": true,
+    "cp_z_m": 0.8759036592549659,
+    "cna_total": 5.854026309726118,
+    "cna_nose": 2.0,
+    "cna_fins": 3.8540263097261174,
+    "cp_nose_z_m": 2.1042883704531654,
+    "cp_fins_z_m": 0.23844837873536134,
+    "sized_for": "liftoff",
+    "margins": [
+      {
+        "state": "liftoff",
+        "margin_cal": 0.8999999999999995,
+        "mass_kg": 520.7117356248294
+      },
+      {
+        "state": "stage 1 burnout",
+        "margin_cal": 1.6735763079554964,
+        "mass_kg": 358.6521698717414
+      }
+    ]
+  },
+  "thermal": {
+    "of_ratio": 2.45,
+    "throat_diameter_mm": 58.68302165305375,
+    "throat_heat_flux_MWm2": 35.099443244012505,
+    "wall_temp_max_K": 800.0,
+    "recovery_temp_K": 3563.476034126245,
+    "prandtl": 0.591064370466702,
+    "reynolds": 1807670.8061102491,
+    "q_total_kw": 1651.206842017601,
+    "rejected_fraction": 0.024941846968356666,
+    "coolant": {
+      "fuel": "rp1",
+      "delta_t_k": 319.3432234101197,
+      "outlet_temp_k": 619.3432234101197,
+      "limit_temp_k": 700.0,
+      "margin_k": 80.65677658988034,
+      "feasible": true,
+      "heat_load_w": 1651206.842017601
+    },
+    "max_skin_temp_K": 660.4341841037929,
+    "max_skin_temp_altitude_km": 42.04844784198855
+  },
+  "nozzle": {
+    "throat_radius_mm": 29.341510826526875,
+    "exit_radius_mm": 101.64197504475365,
+    "length_mm": 215.8632046985904,
+    "area_ratio": 12.0,
+    "percent_bell": 0.8,
+    "exit_angle_deg": 9.0,
+    "divergence_efficiency": 0.9938441702975689,
+    "wall_mm": 1.5,
+    "mass_kg": 1.253585367049414
+  },
+  "assembly": {
+    "summary": [
+      {
+        "name": "nozzle",
+        "kind": "revolve",
+        "station_mm": -215.8632046985904,
+        "length_mm": 215.8632046985904,
+        "radius_mm": 101.64197504475365,
+        "mass_kg": 0.4230850613791813
+      },
+      {
+        "name": "stage 1 tank",
+        "kind": "shell",
+        "station_mm": 0.0,
+        "length_mm": 1033.22362578018,
+        "radius_mm": 221.24076377507754,
+        "mass_kg": 11.55499721577112
+      },
+      {
+        "name": "interstage 1/2",
+        "kind": "loft",
+        "station_mm": 1033.22362578018,
+        "length_mm": 137.1692735405481,
+        "radius_mm": 221.24076377507754,
+        "mass_kg": 1.4127124836113696
+      },
+      {
+        "name": "stage 2 tank",
+        "kind": "shell",
+        "station_mm": 1170.3928993207282,
+        "length_mm": 1220.727346148606,
+        "radius_mm": 203.54150267307134,
+        "mass_kg": 12.552324287806101
+      },
+      {
+        "name": "nose cone",
+        "kind": "revolve",
+        "station_mm": 2391.1202454693343,
+        "length_mm": 814.1660106922853,
+        "radius_mm": 203.54150267307134,
+        "mass_kg": 6.521919395030981
+      },
+      {
+        "name": "fin 1",
+        "kind": "extrude",
+        "station_mm": 110.62038188753877,
+        "length_mm": 442.4815275501551,
+        "radius_mm": 500.73268935489557,
+        "mass_kg": 1.3998732010556276
+      },
+      {
+        "name": "fin 2",
+        "kind": "extrude",
+        "station_mm": 110.62038188753877,
+        "length_mm": 442.4815275501551,
+        "radius_mm": 500.73268935489557,
+        "mass_kg": 1.3998732010556276
+      },
+      {
+        "name": "fin 3",
+        "kind": "extrude",
+        "station_mm": 110.62038188753877,
+        "length_mm": 442.4815275501551,
+        "radius_mm": 500.73268935489557,
+        "mass_kg": 1.3998732010556274
+      },
+      {
+        "name": "fin 4",
+        "kind": "extrude",
+        "station_mm": 110.62038188753877,
+        "length_mm": 442.4815275501551,
+        "radius_mm": 500.73268935489557,
+        "mass_kg": 1.3998732010556274
+      }
+    ],
+    "total_length_m": 3.20528625616162,
+    "max_radius_m": 0.5007326893548956,
+    "skin_mass_kg": 38.064531247821265,
+    "closure": {
+      "skin_kg": 38.064531247821265,
+      "engine_kg": 39.0533801718622,
+      "pressurisation_kg": 8.232430790826161,
+      "tps_kg": 0.3027960103507128,
+      "accounted_kg": 85.65313822086034,
+      "budget_kg": 96.59260411865344,
+      "slack_kg": 10.939465897793099,
+      "closes": true,
+      "parts": 9
+    },
+    "exported": [
+      "fin_1",
+      "fin_2",
+      "fin_3",
+      "fin_4",
+      "interstage_1-2",
+      "nose_cone",
+      "nozzle",
+      "stage_1_tank",
+      "stage_2_tank"
+    ]
+  }
+}
