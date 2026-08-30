@@ -126,6 +126,15 @@ class SolverRuntime:
         return all(any(self.command_path(candidate) is not None for candidate in candidates) for candidates in checks.values())
 
 
+#: Where this project installs its own solver wrappers.
+#:
+#: cadflow.msh_to_calculix hardcodes ~/.local/bin/ccx as DEFAULT_CCX, and the
+#: ccx, cgx, simpleFoam and blockMesh wrappers that source
+#: cadflow-solver-env.sh all live beside it. This is the project's own
+#: convention rather than a guess about the machine.
+_PROJECT_BIN_DIRS: tuple[Path, ...] = (Path.home() / ".local" / "bin",)
+
+
 def resolve_solver_runtime(
     *,
     root: str | Path | None = None,
@@ -150,6 +159,24 @@ def resolve_solver_runtime(
             resolved_bin_dirs.extend(_discover_dirs(resolved_root))
         if not resolved_lib_dirs:
             resolved_lib_dirs.extend(_discover_dirs(resolved_root))
+
+    # Nothing configured is not an instruction to look nowhere.
+    #
+    # With no CADFLOW_SOLVER_* variables and no explicit argument, bin_dirs
+    # came back empty and every probe fell through to a bare PATH search. On a
+    # shell without ~/.local/bin exported that reported all three backends
+    # missing -- "ready_backends: [], missing_backends: [openfoam, fea, mbd]"
+    # -- while working CalculiX and OpenFOAM wrappers sat in exactly the
+    # directory cadflow.msh_to_calculix already names as DEFAULT_CCX. The
+    # preflight infrastructure gate then failed, and the packet reported six
+    # unanalysed components as a failed design.
+    #
+    # Only fills a vacuum: an explicitly configured bin_dirs is left exactly as
+    # given, so an operator pointing at a specific build still gets that build
+    # and nothing else.
+    if not resolved_bin_dirs:
+        resolved_bin_dirs.extend(
+            path for path in _PROJECT_BIN_DIRS if path.is_dir())
 
     resolved_bin_dirs = _unique_paths(resolved_bin_dirs)
     resolved_lib_dirs = _unique_paths(resolved_lib_dirs)

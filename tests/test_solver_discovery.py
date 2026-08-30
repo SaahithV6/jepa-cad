@@ -82,6 +82,54 @@ def test_calculix_is_found_even_when_path_omits_the_local_bin(monkeypatch):
     assert p.details.get("path")
 
 
+def test_an_unconfigured_runtime_still_searches_the_project_dir(monkeypatch):
+    """Nothing configured is not an instruction to look nowhere.
+
+    build_doctor_report calls resolve_solver_runtime() with no arguments, so
+    the probe took the "a runtime was supplied" branch and searched its empty
+    bin_dirs. Fixing only the runtime-is-None path left this one broken, which
+    is how the preflight infrastructure gate still reported every backend
+    missing after the probe was supposedly fixed.
+    """
+    from cadflow.runtime import resolve_solver_runtime
+
+    monkeypatch.delenv("CADFLOW_SOLVER_ROOT", raising=False)
+    monkeypatch.delenv("CADFLOW_SOLVER_BIN_DIRS", raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    runtime = resolve_solver_runtime()
+    assert runtime.bin_dirs, "an unconfigured runtime searches nowhere"
+
+
+def test_an_explicit_bin_dir_is_not_widened(monkeypatch, tmp_path):
+    """Filling a vacuum must not override a stated choice.
+
+    An operator pointing at one build wants that build. The default belongs
+    only where nothing was configured at all.
+    """
+    from cadflow.runtime import resolve_solver_runtime
+
+    monkeypatch.delenv("CADFLOW_SOLVER_BIN_DIRS", raising=False)
+    runtime = resolve_solver_runtime(bin_dirs=[tmp_path])
+    assert [str(d) for d in runtime.bin_dirs] == [str(tmp_path)]
+
+
+def test_the_doctor_finds_the_stack_without_path_help(monkeypatch):
+    """The gate that failed, stated as the behaviour it should have.
+
+    "ready_backends: [], missing_backends: [openfoam, fea, mbd]" was reported
+    on a machine with working CalculiX and OpenFOAM wrappers installed, purely
+    because the shell had not exported ~/.local/bin.
+    """
+    from cadflow.doctor import build_doctor_report
+
+    if not (Path.home() / ".local" / "bin" / "ccx").exists():
+        pytest.skip("no solver wrappers installed at the project's location")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    report = build_doctor_report()
+    assert report["native_ready"] is True
+    assert "fea" in report["ready_backends"]
+
+
 def test_path_still_wins_when_it_has_the_binary(monkeypatch, tmp_path):
     """Widening the search must not shadow a binary the caller put on PATH.
 
