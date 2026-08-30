@@ -201,6 +201,67 @@ ALUMINIUM_SERVICE_K = 450.0
 #: while mass falls -- but it is a design finding and belongs in the packet.
 PAYLOAD_G_LIMIT = 10.0
 
+PAYLOAD_G_CHECK = "payload survives peak axial acceleration"
+
+
+def payload_g_finding(gmax: float,
+                      qual_g: float | None) -> dict | None:
+    """Does the payload survive the ride, and is that question even settled?
+
+    Three outcomes rather than two, because the generic 10 g figure is a
+    convention and not a measurement of the payload actually being flown.
+    Sounding-rocket payloads are routinely qualified well past it, so failing
+    every vehicle above it would assert something the packet was never told;
+    passing them silently is the defect this replaces.
+
+    Returns None when no trajectory was flown, so there is no number to judge.
+    """
+    g = float(gmax)
+    if g <= 0:
+        return None
+    if qual_g is not None:
+        rating = float(qual_g)
+        ok = g <= rating
+        return {
+            "check": PAYLOAD_G_CHECK,
+            "passed": bool(ok),
+            "detail": (
+                f"the payload sees {g:.1f} g and is qualified to "
+                f"{rating:.1f} g"
+                + ("" if ok else
+                   f" -- {g - rating:.1f} g beyond it. Thrust is held while "
+                   f"mass falls, so this is a property of the architecture: "
+                   f"the vehicle has to throttle, stage earlier, or fly a "
+                   f"payload rated higher")),
+            "severity": "pass" if ok else "fail"}
+    if g <= PAYLOAD_G_LIMIT:
+        return {
+            "check": PAYLOAD_G_CHECK,
+            "passed": True,
+            "detail": (
+                f"the payload sees {g:.1f} g, within the "
+                f"{PAYLOAD_G_LIMIT:.0f} g a payload is generically qualified "
+                f"to, so any conventionally rated payload survives the ride"),
+            "severity": "pass"}
+    return {
+        "check": PAYLOAD_G_CHECK,
+        "passed": False,
+        "detail": (
+            f"the payload sees {g:.1f} g, above the {PAYLOAD_G_LIMIT:.0f} g a "
+            f"payload is generically qualified to. Whether it survives depends "
+            f"on what it is rated for, which this packet was not told -- pass "
+            f"--payload-qual-g to settle it. Reported as open rather than "
+            f"failed because {PAYLOAD_G_LIMIT:.0f} g is a convention, not a "
+            f"measurement of this payload"),
+        "severity": "unverified"}
+
+
+#: Mass-property fields a component must carry before it can be placed in the
+#: stack. Kept beside the Placed construction it guards so the two cannot drift:
+#: the guard used to test only that the dict existed.
+_PLACED_FIELDS = ("mass_kg", "cx_m", "cy_m", "cz_m",
+                  "Ixx_kg_m2", "Iyy_kg_m2", "Izz_kg_m2")
+
 #: Ceiling on wall thickness, millimetres. Past this the part is not a thin
 #: shell any more and the sizing model behind it no longer applies, so hitting
 #: it means the design needs a different architecture rather than more metal.
@@ -323,6 +384,19 @@ def main() -> int:
     ap.add_argument("--propellant", type=str, default="lox_rp1",
                     choices=_PROPELLANTS)
     ap.add_argument("--chamber-bar", type=float, default=55.0)
+    # What this payload is actually qualified to, if the caller knows.
+    #
+    # PAYLOAD_G_LIMIT is a generic number, not a property of the thing being
+    # flown. Sounding-rocket payloads are routinely rated well past it and some
+    # optics are rated below, so a packet that judged every vehicle against 10 g
+    # would be asserting something it was never told. Left unset, exceeding the
+    # generic level is reported as unverified -- the missing input, not a
+    # defect -- and supplying it here is what resolves the question either way.
+    ap.add_argument("--payload-qual-g", type=float, default=None,
+                    help="axial acceleration this payload is qualified to, in "
+                         "g. Without it a vehicle above the generic "
+                         f"{PAYLOAD_G_LIMIT:.0f} g reads as unverified rather "
+                         "than passed or failed.")
     ap.add_argument("--out", type=Path, default=ROOT / "artifacts/plan_packet")
     ap.add_argument("--solve-structure", action="store_true",
                     help="design at the structural coefficient the mass model "
@@ -1209,7 +1283,21 @@ def main() -> int:
         geo = r.get("geometry") or {}
         length_m = (geo.get("body_height_mm", 0.0)
                     + geo.get("nose_height_mm", 0.0)) / 1000.0
-        if not mp or length_m <= 0.0:
+        # Every field this Placed is built from, not merely "some dict here".
+        #
+        # The guard tested `not mp` while the constructor below indexes seven
+        # specific keys, so a partial mass_properties -- which is what a failed
+        # mesh leaves behind -- passed the guard and died on the first missing
+        # one. With gmsh absent the whole run ended at `KeyError: 'cx_m'`
+        # twelve hundred lines in, rather than reporting that the components
+        # could not be analysed, which the packet already knows how to say:
+        # a component that did not mesh is counted unanalysed and drives the
+        # verdict to INCOMPLETE.
+        #
+        # A guard that checks a weaker condition than the code depends on is
+        # the same defect as no guard, and it fails at the least useful moment.
+        if not mp or length_m <= 0.0 or any(
+                mp.get(k) is None for k in _PLACED_FIELDS):
             continue
         placed.append(Placed(
             name=name, mass_kg=mp["mass_kg"],
@@ -1220,6 +1308,18 @@ def main() -> int:
         station += length_m
 
     coupon_stack = flight_vehicle = None   # stability is set above
+    # Bound before the branch that fills it, because the code that reads it is
+    # outside that branch.
+    #
+    # Every assembly finding is computed inside `if placed:`, so a run where no
+    # component could be meshed skipped the initialisation and then hit
+    # `UnboundLocalError` on the first read -- the fifth read-before-assignment
+    # of this shape in this file. The honest outcome for that run is a packet
+    # with no assembly findings and a verdict of INCOMPLETE, which is what the
+    # unanalysed-component machinery already produces once it is allowed to
+    # run. An empty list says "none were established"; the exception said
+    # nothing at all.
+    _assembly_findings: list[dict] = []
     if placed:
         veh = combine(placed)
         coupon_stack = dict(veh, length_m=station, sections=len(placed))
@@ -1248,8 +1348,6 @@ def main() -> int:
         # not be steered and whose propellant sloshed in time with its own
         # pitch mode -- the findings existed in the prose and nowhere a reader
         # or a downstream consumer of PACKET.json would be forced to see them.
-        _assembly_findings: list[dict] = []
-
         L.append("\n## Flight vehicle\n")
         L.append("| quantity | value |")
         L.append("|---|---|")
@@ -3089,6 +3187,30 @@ def main() -> int:
     except Exception as _texc:  # noqa: BLE001
         print(f"skin survival check unavailable: {_texc}", flush=True)
 
+    # Does the payload survive the ride it is being sold?
+    #
+    # Same shape as the skin check and one notch milder. The peak axial
+    # acceleration is computed, and PAYLOAD_G_LIMIT's own docstring says
+    # exceeding it "is a design finding and belongs in the packet" -- but the
+    # only thing that ever consumed it was a markdown blockquote. An accurate
+    # English sentence in the body carries no weight in the verdict: a vehicle
+    # crushing its payload at 15 g still reported a clean status and a clean
+    # findings list, and the JSON never mentioned g at all.
+    #
+    # The three-way severity is the honest part. 10 g is a convention, not a
+    # measurement of this payload, so a vehicle above it is not demonstrably
+    # broken -- the packet simply has not been told what the payload can take.
+    # That is an unverified requirement with a named resolution, which is a
+    # different and more useful statement than either a pass or a fail.
+    #
+    # Written as a function rather than inline because a check that can only be
+    # exercised by running a twenty-minute packet is a check nobody will test
+    # at its boundaries, and the boundaries are the whole content here.
+    _g_finding = payload_g_finding(
+        float(p.trajectory.get("max_axial_g") or 0.0),
+        getattr(args, "payload_qual_g", None))
+    if _g_finding is not None:
+        _assembly_findings.append(_g_finding)
 
     # Recount the findings after everything has been appended.
     #
@@ -3245,6 +3367,13 @@ def main() -> int:
         "stability": stability,
         "thermal": thermal,
         "nozzle": nozzle,
+        # The flown trajectory, for the same reason as the two keys above: it
+        # decided the axial loads, the max-Q, the skin temperature and the
+        # nozzle ambients, and it appeared in the report as prose only. A
+        # reader could see 14.8 g in a sentence; nothing downstream could read
+        # it, and no check consumed it until one did.
+        "trajectory": {k: v for k, v in p.trajectory.items()
+                       if isinstance(v, (int, float, list))},
         "assembly": assembly}, indent=2))
     print("\n".join(L))
     return 0
