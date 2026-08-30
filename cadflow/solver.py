@@ -16,7 +16,7 @@ import shutil
 import subprocess
 from typing import Any, Mapping, Sequence
 
-from cadflow.runtime import SolverRuntime
+from cadflow.runtime import PROJECT_BIN_DIRS, SolverRuntime
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,9 +124,13 @@ def probe_native_solver(module_name: str, attribute: str | None = None) -> Nativ
 #: exactly that path. Every component then solved to no stress, and the packet
 #: reported the design as failed rather than the analysis as absent.
 #:
+#: Imported from cadflow.runtime rather than restated. It was briefly written
+#: out in both modules, as strings here and Paths there, which is one fact in
+#: two places and exactly the drift this codebase keeps being caught by.
+#:
 #: Additive: this can only find binaries PATH would have missed, never hide one
 #: PATH would have found.
-_DEFAULT_BIN_DIRS: tuple[str, ...] = (str(Path.home() / ".local" / "bin"),)
+_DEFAULT_BIN_DIRS: tuple[str, ...] = tuple(str(p) for p in PROJECT_BIN_DIRS)
 
 
 def probe_solver_binary(

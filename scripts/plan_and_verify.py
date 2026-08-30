@@ -3487,11 +3487,18 @@ def main() -> int:
     try:
         from cadflow.fin_flutter import (REQUIRED_MARGIN as _FL_MARGIN,
                                          minimum_thickness_m, shear_modulus_pa)
-        from generate_propulsion_trajectory_corpus import atmosphere as _atm
+        from generate_propulsion_trajectory_corpus import (
+            ambient_temperature_k as _atm_t, atmosphere as _atm)
 
         _fl_alt = float(p.trajectory.get("max_q_altitude_m") or 0.0)
         _fl_v = float(p.trajectory.get("max_q_velocity_ms") or 0.0)
-        _, _fl_p, _fl_t = _atm(_fl_alt)
+        # Third value from atmosphere() is the speed of sound, not the
+        # temperature. This read it as _fl_t at first, copying the convention
+        # of the code beside it, which had the same error -- and the flutter
+        # boundary came out about 8% high because both are a few hundred in SI
+        # and nothing looked wrong.
+        _, _fl_p, _ = _atm(_fl_alt)
+        _fl_t = _atm_t(_fl_alt)
         # skin_e_pa / skin_nu, which the FEA decks already use, rather than
         # reading fields off the material record: SpaceMaterial carries
         # youngs_modulus_gpa and no Poisson ratio at all, so asking it for one

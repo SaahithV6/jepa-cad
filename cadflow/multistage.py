@@ -20,7 +20,7 @@ import math
 from dataclasses import dataclass
 
 from generate_propulsion_trajectory_corpus import (
-    G0, R_EARTH, atmosphere, nozzle_performance,
+    G0, R_EARTH, ambient_temperature_k, atmosphere, nozzle_performance,
 )
 
 MU_EARTH = 3.986004418e14
@@ -145,7 +145,18 @@ def integrate_stack(
             max_q, max_q_alt, max_q_v = _q, h, v_safe
 
         if _skin_temperature is not None and rho > 1e-6 and v > 50.0:
-            _, _, t_amb = atmosphere(h)
+            # atmosphere() returns the speed of sound as its third value, not
+            # the temperature. This unpacked it as t_amb and handed it to a
+            # model whose first argument is ambient temperature in Kelvin, so
+            # every skin temperature this project has computed used ~300 where
+            # ~224 belonged and came out 45 to 70 K hot across the envelope.
+            #
+            # Both are a few hundred in SI, which is exactly why it survived:
+            # the number always looked reasonable. It fed the thermal gate,
+            # the TPS trade and skin material selection, so the designs were
+            # conservative rather than unsafe -- but they were buying refractory
+            # alloys for heat that was not there.
+            t_amb = ambient_temperature_k(h)
             skin = _skin_temperature(t_amb, rho, v, ref_length_m)["skin_temp_k"]
             if skin > max_skin_temp:
                 max_skin_temp, skin_temp_alt = skin, h

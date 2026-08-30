@@ -220,14 +220,32 @@ def nozzle_performance(
 
 
 # -------------------------------------------------------------- atmosphere
+def ambient_temperature_k(h: float) -> float:
+    """Ambient static temperature, K. Crude but monotone.
+
+    Exposed on its own because ``atmosphere`` returns the speed of sound as its
+    third value, not the temperature, and a caller that wants one has no way to
+    get it from the other without knowing this profile. cadflow.multistage
+    unpacked that third value as ``t_amb`` and handed it to the skin
+    temperature model, so the aeroheating chain ran on ~300 rather than ~224 K
+    at max-Q and reported skin temperatures 45 to 70 K hot across the envelope.
+
+    Both values are a few hundred in SI units, which is what let that survive:
+    nothing looked obviously wrong at any point.
+    """
+    return max(180.0, 288.15 - 0.0065 * min(max(0.0, h), 11_000.0))
+
+
 def atmosphere(h: float) -> tuple[float, float, float]:
-    """Exponential atmosphere: (density, pressure, speed of sound)."""
+    """Exponential atmosphere: (density, pressure, speed of sound).
+
+    The third value is the speed of sound in m/s. It is not the temperature --
+    see ``ambient_temperature_k``, which this uses.
+    """
     h = max(0.0, h)
     rho = RHO0 * math.exp(-h / H_SCALE)
     p = P0 * math.exp(-h / H_SCALE)
-    # crude but monotone temperature profile, enough for Mach bookkeeping
-    temp = max(180.0, 288.15 - 0.0065 * min(h, 11_000.0))
-    a = math.sqrt(GAMMA_SOUND * R_AIR * temp)
+    a = math.sqrt(GAMMA_SOUND * R_AIR * ambient_temperature_k(h))
     return rho, p, a
 
 

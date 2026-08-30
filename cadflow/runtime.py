@@ -132,7 +132,12 @@ class SolverRuntime:
 #: ccx, cgx, simpleFoam and blockMesh wrappers that source
 #: cadflow-solver-env.sh all live beside it. This is the project's own
 #: convention rather than a guess about the machine.
-_PROJECT_BIN_DIRS: tuple[Path, ...] = (Path.home() / ".local" / "bin",)
+#:
+#: Public, and imported by cadflow.solver rather than restated there. It was
+#: briefly written out in both modules -- as strings in one and Paths in the
+#: other -- which is two places for one fact and the same drift this codebase
+#: keeps being caught by.
+PROJECT_BIN_DIRS: tuple[Path, ...] = (Path.home() / ".local" / "bin",)
 
 
 def resolve_solver_runtime(
@@ -176,7 +181,7 @@ def resolve_solver_runtime(
     # and nothing else.
     if not resolved_bin_dirs:
         resolved_bin_dirs.extend(
-            path for path in _PROJECT_BIN_DIRS if path.is_dir())
+            path for path in PROJECT_BIN_DIRS if path.is_dir())
 
     resolved_bin_dirs = _unique_paths(resolved_bin_dirs)
     resolved_lib_dirs = _unique_paths(resolved_lib_dirs)
