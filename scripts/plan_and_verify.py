@@ -3908,7 +3908,23 @@ def main() -> int:
             args.apogee_km, args.payload_kg, _arch_coeff,
             propellant=args.propellant, chamber_bar=args.chamber_bar)
         if _stable_n is not None:
+            # Two directions, and they are not the same finding.
+            #
+            # Fewer stages than the coefficient demands is a design that does
+            # not close: the architecture was chosen from a structure lighter
+            # than the loads require, and the vehicle cannot be built. More
+            # stages than it demands is the opposite -- the design loop added a
+            # stage to fix something, then its own thermal and material repairs
+            # made the structure lighter, and it never re-checked downward. The
+            # vehicle flies; it carries a stage it no longer needs.
+            #
+            # This reported both as a failure with the under-staged
+            # explanation attached, so the 5 kg to 4,000 km vehicle -- built
+            # with four stages where three now suffice -- was told its
+            # architecture rested on a number it contradicts, in the direction
+            # that is false of it.
             _stable = (_stable_n == p.stages)
+            _under = _stable_n > p.stages
             _assembly_findings.append({
                 "check": "architecture holds at its own structural coefficient",
                 "passed": bool(_stable),
@@ -3924,8 +3940,18 @@ def main() -> int:
                        f"chosen from a structure lighter than the one the "
                        f"loads require, so the architecture rests on a number "
                        f"the design contradicts -- run with --solve-structure, "
-                       f"which re-plans at each coefficient it solves")),
-                "severity": "pass" if _stable else "fail"})
+                       f"which re-plans at each coefficient it solves"
+                       if _under else
+                       f"; re-planned at {_arch_coeff:.3f} the same mission "
+                       f"takes only {_stable_n} stage(s). The design loop adds "
+                       f"stages to close a mass budget and its thermal and "
+                       f"material repairs then lighten the structure, but it "
+                       f"never re-checks downward -- so this vehicle carries a "
+                       f"separation event and a set of failure modes it no "
+                       f"longer needs. It flies; it is heavier and more "
+                       f"complex than its own coefficient asks for")),
+                "severity": ("pass" if _stable
+                             else "fail" if _under else "unverified")})
     except Exception as _aexc:  # noqa: BLE001
         print(f"architecture stability check unavailable: {_aexc}", flush=True)
 

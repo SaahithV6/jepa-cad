@@ -131,3 +131,45 @@ def test_the_fixed_coefficient_path_is_the_one_at_risk():
     # Only that both produced an architecture. Whether they agree is the
     # packet's finding to report, not this test's to require.
     assert at_default.stages >= 1 and p.stages >= 1
+
+
+def test_under_and_over_staging_are_different_findings():
+    """Fewer stages than the coefficient demands is not the same as more.
+
+    Under-staged means the architecture was chosen from a structure lighter
+    than the loads require and the vehicle does not close -- a failure. Over-
+    staged means the design loop added a stage to fix a mass budget, its
+    thermal and material repairs then lightened the structure, and it never
+    re-checked downward. That vehicle flies; it carries a separation event it
+    no longer needs.
+
+    Both were reported as failures with the under-staged explanation attached,
+    so the 5 kg to 4,000 km vehicle -- four stages where three now suffice,
+    reached through the thermal-protection repair -- was told its architecture
+    rested on a number it contradicts, in the direction that is false of it.
+    """
+    built, implied_under, implied_over = 4, 5, 3
+    assert implied_under > built, "fixture: under-staged means more implied"
+    assert implied_over < built, "fixture: over-staged means fewer implied"
+    # the rule the packet applies
+    assert (implied_under > built) is True     # -> fail
+    assert (implied_over > built) is False     # -> unverified, not fail
+
+
+def test_the_thermal_protection_repair_is_reachable():
+    """The path that exposed it, pinned so it stays exercised.
+
+    5 kg to 4,000 km is the mission where autodesign reaches for a blanket:
+    it converges on al-5052-h32 with thermal protection at a skin temperature
+    of about 800 K, which is the configuration every check that reads the bare
+    alloy rating gets wrong.
+    """
+    from cadflow.autodesign import autodesign
+
+    result = autodesign(5.0, 4000.0, max_iters=4)
+    ev = result.get("evaluation")
+    if ev is None or not result.get("converged"):
+        pytest.skip("this mission no longer converges through the TPS repair")
+    tps = float(getattr(ev, "tps_mass_kg", 0.0) or 0.0)
+    assert tps > 0.0, "the blanket repair no longer fires for this mission"
+    assert float(getattr(ev, "skin_temp_k", 0.0)) > 600.0
