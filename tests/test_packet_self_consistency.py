@@ -139,9 +139,24 @@ def test_an_unverified_requirement_prevents_a_verified_verdict(packet):
         # design with a real failure is not "incomplete", it is failed, and
         # softening that to INCOMPLETE because some other item is also
         # outstanding would be the packet reporting the lesser of its problems.
+        # A failure is a failure wherever it is found.
+        #
+        # This counted only assembly findings, so a packet whose *components*
+        # overstressed while its assembly checks merely had open questions was
+        # required to report INCOMPLETE -- which contradicted
+        # test_status_agrees_with_the_findings in the same file, whose rule
+        # already included components_passed.
+        #
+        # The 1,000 kg to 2,000 km vehicle is the first to distinguish them: a
+        # stage 1 tank and an interstage both over their allowable, alongside
+        # the standing slosh and flutter requirements. The precedence had been
+        # written down once for assembly failures and then left incomplete for
+        # component ones.
         fails = [f for f in packet.get("assembly_findings", [])
                  if f.get("severity") == "fail"]
-        assert packet.get("status") == ("FAILED" if fails else "INCOMPLETE")
+        failed_anywhere = bool(fails) or not packet.get("components_passed", True)
+        assert packet.get("status") == (
+            "FAILED" if failed_anywhere else "INCOMPLETE")
 
 
 def test_status_agrees_with_the_findings(packet):
