@@ -1385,6 +1385,7 @@ def main() -> int:
     # Bound before the branch that fills it; read-before-assignment has
     # been this file's most common defect.
     _drag_sensitivity = None
+    _pogo = None
     _apogee_sensitivity = None
     _press_total_kg = 0.0
     try:
@@ -2361,6 +2362,50 @@ def main() -> int:
             L.append(f"| rigid-body modes found | {_modes.rigid_body_modes} "
                      f"(a free planar beam has exactly 2) -> "
                      f"**{_modes.well_posed}** |")
+
+            # The axial mode, and the feed-system band it forbids.
+            #
+            # Bending is not the mode that has destroyed vehicles by coupling
+            # with the propulsion system. Pogo is a closed loop -- the stack
+            # oscillates axially, that modulates pump inlet pressure, which
+            # modulates thrust, which drives the oscillation -- and it closes
+            # when the first longitudinal mode sits near a feed-system mode.
+            # Gemini-Titan and the Saturn V S-IC both flew with it, and both
+            # were fixed by retuning the feed system rather than the structure.
+            #
+            # Stated as a band the feed system must avoid rather than as a
+            # verdict, because this program designs no feed lines: line length,
+            # diameter and accumulator compliance set the other frequency and
+            # none of them exists here. Same shape as the fin flutter check,
+            # which reports a required thickness instead of a margin it has no
+            # input for.
+            try:
+                from cadflow.assembly_modes import (
+                    POGO_SEPARATION_FACTOR, pogo_exclusion_band_hz,
+                    vehicle_axial_mode_hz)
+
+                _axial_hz = vehicle_axial_mode_hz(
+                    fv, youngs_pa=skin_e_pa, wall_m=_t_m)
+                _pogo_lo, _pogo_hi = pogo_exclusion_band_hz(_axial_hz)
+                L.append(f"| first longitudinal mode | "
+                         f"**{_axial_hz:.1f} Hz** free-free |")
+                L.append(
+                    f"\nThe longitudinal mode is the one pogo couples to: the "
+                    f"stack oscillates axially, that modulates pump inlet "
+                    f"pressure, thrust follows, and the oscillation is driven. "
+                    f"The loop closes when a feed-system mode sits near "
+                    f"{_axial_hz:.1f} Hz, so the feed system must keep its "
+                    f"modes outside **{_pogo_lo:.1f} to {_pogo_hi:.1f} Hz** -- "
+                    f"a factor of {POGO_SEPARATION_FACTOR:g} either way, "
+                    f"because both frequencies move through the burn as "
+                    f"propellant drains. This packet designs no feed lines, so "
+                    f"that is a requirement on work it does not do rather than "
+                    f"a margin it can report.\n")
+                _pogo = {"axial_mode_hz": _axial_hz,
+                         "exclusion_band_hz": [_pogo_lo, _pogo_hi],
+                         "separation_factor": POGO_SEPARATION_FACTOR}
+            except Exception as _pgx:  # noqa: BLE001
+                print(f"axial mode unavailable: {_pgx}", flush=True)
             L.append(f"| section | {1000*_t_m:.2f} mm wall at "
                      f"{1000*flight_r:.0f} mm radius, E "
                      f"{skin_e_pa/1e9:.0f} GPa |")
@@ -3915,6 +3960,7 @@ def main() -> int:
         # consumer, including the model this project trains, can learn from.
         "transonic_drag_sensitivity": _drag_sensitivity,
         "apogee_sensitivity": _apogee_sensitivity,
+        "pogo": _pogo,
         "architecture_trade": _trade,
         "simplicity_premium": _premium,
         "components": results, "all_passed": allp,

@@ -184,3 +184,91 @@ def uniform_beam_first_mode_hz(length_m: float, youngs_pa: float,
     """Closed form for a uniform free-free beam, for verification."""
     return (BETA_1_L ** 2) / (2.0 * math.pi * length_m ** 2) * math.sqrt(
         youngs_pa * inertia_m4 / mass_per_m)
+
+
+# --------------------------------------------------------------- pogo
+#
+# Bending is not the only elastic mode a launch vehicle has, and it is not the
+# one that has destroyed vehicles by coupling with the propulsion system.
+#
+# Pogo is a closed loop: the vehicle oscillates axially, that acceleration
+# modulates the pressure at the pump inlet, the modulated inlet pressure
+# modulates thrust, and the modulated thrust drives the axial oscillation. It
+# closes when the first longitudinal structural mode sits near a feed-system
+# mode, and it has flown -- Gemini-Titan and the Saturn V S-IC both had it, and
+# both were fixed by retuning the feed system rather than the structure.
+#
+# This module computed bending modes and nothing else, so the frequency that
+# closes that loop was never available to compare anything against.
+
+
+def vehicle_axial_mode_hz(vehicle, *, youngs_pa: float, wall_m: float,
+                          n_stations: int = 121) -> float:
+    """First free-free longitudinal mode of the stack, Hz.
+
+    The axial analogue of ``vehicle_bending_modes``, using the same mass
+    distribution so the two describe one vehicle. A free-free rod in axial
+    vibration satisfies
+
+        f1 = (1 / 2L) sqrt(EA / m')
+
+    with EA the axial stiffness of the shell section and m' the mass per
+    length. Uniform properties are assumed along the stack, which is the same
+    assumption the bending path already makes about EI.
+    """
+    from cadflow.flight_loads import mass_per_length
+
+    extents = vehicle.get("section_extents")
+    if not extents:
+        raise ValueError(
+            "vehicle has no section_extents; the mass distribution is required")
+    length = float(vehicle["length_m"])
+    radius = float(vehicle["radius_m"])
+    if length <= 0 or radius <= 0 or float(wall_m) <= 0:
+        raise ValueError("length, radius and wall thickness must be positive")
+
+    stations = [length * i / (n_stations - 1) for i in range(n_stations)]
+    mu = mass_per_length(extents, stations)
+    mean_mu = sum(mu) / len(mu)
+    if mean_mu <= 0:
+        raise ValueError("vehicle has no mass along its length")
+
+    area = 2.0 * math.pi * radius * float(wall_m)
+    return (1.0 / (2.0 * length)) * math.sqrt(
+        float(youngs_pa) * area / mean_mu)
+
+
+#: How far a feed-system mode must sit from the axial structural mode.
+#:
+#: Pogo suppression is normally a matter of detuning rather than damping, and
+#: the usual practice is to keep the two apart by a factor rather than a few
+#: percent, because both frequencies move through the burn as propellant
+#: drains. A factor of two either way is the conventional screening band.
+POGO_SEPARATION_FACTOR = 2.0
+
+
+def pogo_exclusion_band_hz(axial_hz: float,
+                           factor: float = POGO_SEPARATION_FACTOR
+                           ) -> tuple[float, float]:
+    """Feed-system frequencies that would close the pogo loop, Hz.
+
+    Stated as a band the feed system must avoid rather than as a verdict,
+    because this program designs no feed lines: line length, diameter and
+    accumulator compliance are what set the other frequency, and none of them
+    is a designed quantity here. Inverting the criterion turns a missing input
+    into a requirement, the same way the fin flutter check reports a required
+    thickness instead of a margin it cannot compute.
+    """
+    # Validated, not coerced.
+    #
+    # This took abs() of both, so a negative frequency -- which can only mean
+    # the caller has a bug -- came back as a confident band around its
+    # magnitude. Quietly repairing a nonsense input is how a defect upstream
+    # becomes a plausible number downstream.
+    f = float(axial_hz)
+    k = float(factor)
+    if not (f > 0.0):
+        raise ValueError(f"a pogo band needs a positive frequency, got {f}")
+    if not (k > 0.0):
+        raise ValueError(f"a pogo band needs a positive factor, got {k}")
+    return (f / k, f * k)
