@@ -78,17 +78,44 @@ def test_supplying_one_value_does_not_disturb_the_others():
         assert mixed["provenance"][name] == "sampled"
 
 
-def test_a_value_for_another_family_is_ignored_not_injected():
-    """Supplying a quantity this family does not declare must not add a slot.
+def test_a_measurement_outside_the_family_is_kept_not_dropped():
+    """A real solver result outlives the family taxonomy.
 
-    The conditioning vector has a fixed layout; a caller passing a fin quantity
-    while building a tank should get a tank, not a tank with a fin field.
+    This test originally asserted the opposite, on the reasoning that the
+    conditioning vector has a fixed layout. It does, but conditioning_values
+    reads it by canonical name, so an extra key costs nothing while dropping
+    one destroys a measurement. associate_training_data has been overlaying
+    exactly these for a long time -- a structural solve reports
+    mean_stress_mpa whatever family the part was filed under -- and the
+    existing convention is the right one.
     """
     out = physics_targets_for(FINGERPRINT, "tank",
-                              measured={"flutter_margin": 1.5})
-    assert "flutter_margin" not in out["targets"]
-    assert set(out["targets"]) == {t[0] for t
-                                   in FAMILY_PHYSICS["tank"]["targets"]}
+                              measured={"mean_stress_mpa": 143.0})
+    assert out["targets"]["mean_stress_mpa"] == 143.0
+    assert out["provenance"]["mean_stress_mpa"] == "measured"
+    # every declared tank target still present and still sampled
+    for name, *_ in FAMILY_PHYSICS["tank"]["targets"]:
+        assert name in out["targets"]
+        assert out["provenance"][name] == "sampled"
+
+
+def test_an_extra_measurement_does_not_reach_the_conditioning_vector():
+    """Keeping the key must not disturb the fixed layout it sits beside.
+
+    The vector is built from CONDITIONING_QUANTITIES by name, so an extra
+    target is carried in the record for the graph without changing what the
+    model reads.
+    """
+    from cadflow.physics_targets import (CONDITIONING_QUANTITIES,
+                                         conditioning_values)
+
+    plain = physics_targets_for(FINGERPRINT, "tank")
+    extra = physics_targets_for(FINGERPRINT, "tank",
+                                measured={"not_a_conditioning_slot": 7.0})
+    assert (conditioning_values(extra["targets"])
+            == conditioning_values(plain["targets"]))
+    assert len(conditioning_values(plain["targets"])) == len(
+        CONDITIONING_QUANTITIES)
 
 
 def test_none_is_not_a_measurement():

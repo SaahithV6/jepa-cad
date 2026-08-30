@@ -357,6 +357,21 @@ def physics_targets_for(fingerprint: str, family: str | None,
             provenance[name] = "sampled"
         units[name] = unit
 
+    # Measurements of quantities this family does not declare are kept, not
+    # dropped.
+    #
+    # The first version of this discarded them, reasoning that the conditioning
+    # vector has a fixed layout. It does, but conditioning_values reads it by
+    # canonical name, so an extra key costs nothing -- while dropping one
+    # throws away a real solver result. associate_training_data has been
+    # overlaying exactly these for a long time: a structural solve reports
+    # mean_stress_mpa and max_displacement_mm whatever family the part was
+    # filed under, and losing them to tidy the shape would be the worse error.
+    for name, value in supplied.items():
+        if name not in targets:
+            targets[name] = value
+            provenance[name] = "measured"
+
     # Materialize any ranged boundary conditions deterministically too
     bcs: dict[str, Any] = {}
     for key, value in spec["boundary_conditions"].items():

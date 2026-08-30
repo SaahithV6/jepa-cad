@@ -311,14 +311,21 @@ def associate_parts(
 
         # Physics targets: design window + measured FEA/CFD overlay.
         fp = _fingerprint(part)
-        payload = physics_targets_for(fp, physics_family)
+        # Through the measured parameter rather than over the top of the
+        # result. The overlay used to update targets after the fact, which
+        # worked but meant provenance was decided in two places: here, as a
+        # measured_overlay key list, and nowhere at all for callers that did
+        # not know to look. physics_targets_for now marks every slot measured
+        # or sampled, so this passes the solver scalars in and reads the
+        # answer back rather than computing it a second way.
         overlay = _fea_overlay(part)
+        payload = physics_targets_for(fp, physics_family, measured=overlay)
         if overlay:
             stats["fea_overlays"] += 1
-            targets = dict(payload.get("targets") or {})
-            targets.update(overlay)
-            payload["targets"] = targets
-            payload["measured_overlay"] = sorted(overlay.keys())
+            # Kept for consumers that already read it. Derived from provenance
+            # now, so the two cannot disagree.
+            payload["measured_overlay"] = sorted(
+                k for k, v in payload["provenance"].items() if v == "measured")
             payload["physics_verified"] = bool(part.get("physics_verified"))
         phys_id = f"physics_target:assoc:{part_id}"
         if only_missing and phys_id in by_id and not overlay:
