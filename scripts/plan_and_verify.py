@@ -201,6 +201,113 @@ ALUMINIUM_SERVICE_K = 450.0
 #: while mass falls -- but it is a design finding and belongs in the packet.
 PAYLOAD_G_LIMIT = 10.0
 
+#: Engine-thermal limits, taken from the design loop rather than restated.
+#:
+#: autodesign.DEFAULT_LIMITS gates on both of these and repairs the design when
+#: they are exceeded, but nothing checked them in the packet, so they governed
+#: only the --autodesign route to the same document. Importing the loop's own
+#: numbers is the point: two entry points disagreeing about what a survivable
+#: throat is would be worse than either limit being slightly wrong.
+def _engine_limits() -> tuple[float, float]:
+    try:
+        from cadflow.autodesign import DEFAULT_LIMITS
+        return (float(DEFAULT_LIMITS["throat_flux_mw_m2"]),
+                float(DEFAULT_LIMITS["coolant_margin_k"]))
+    except Exception:  # noqa: BLE001 - fall back to the documented values
+        return 90.0, 25.0
+
+
+def engine_thermal_findings(thermal: dict | None) -> list[dict]:
+    """Does the engine survive its own heat, and is the answer established?
+
+    The packet computed both of these and printed them in a table -- including
+    a literal "cooling closes: yes/NO" -- while the findings list, the status
+    and PACKET.json said nothing. A boolean rendered as markdown carries no
+    weight in a verdict.
+
+    Cooling closure gets three outcomes rather than two. Negative margin is a
+    burn-through and a real failure. Positive but thinner than the margin the
+    design loop demands is not a failure -- the engine closes -- but it is not
+    established either, because the loop would have repaired a design sitting
+    there and this one was never offered the chance.
+    """
+    if not thermal:
+        return []
+    flux_limit, margin_limit = _engine_limits()
+    out: list[dict] = []
+
+    flux = float(thermal.get("throat_heat_flux_MWm2") or 0.0)
+    if flux > 0:
+        ok = flux <= flux_limit
+        out.append({
+            "check": "throat survives its own heat flux",
+            "passed": bool(ok),
+            "detail": (
+                f"the throat sees {flux:.1f} MW/m^2 against the "
+                f"{flux_limit:.0f} MW/m^2 a well-cooled copper throat takes"
+                + ("" if ok else
+                   f" -- {flux - flux_limit:.1f} MW/m^2 beyond it. The engine "
+                   f"needs a lower chamber pressure, film cooling, or an "
+                   f"ablative throat rather than a regenerative one")),
+            "severity": "pass" if ok else "fail"})
+
+    cool = thermal.get("coolant") or {}
+    margin = cool.get("margin_k")
+    if margin is not None:
+        margin = float(margin)
+        fuel = cool.get("fuel", "the fuel")
+        outlet = float(cool.get("outlet_temp_k") or 0.0)
+        limit = float(cool.get("limit_temp_k") or 0.0)
+        if margin < 0:
+            out.append({
+                "check": "regenerative cooling closes",
+                "passed": False,
+                "detail": (
+                    f"{fuel} leaves the jacket at {outlet:.0f} K against its "
+                    f"own {limit:.0f} K limit, {-margin:.0f} K past it. The "
+                    f"coolant cannot carry the heat load: this is a "
+                    f"burn-through, not a thin margin"),
+                "severity": "fail"})
+        elif not cool.get("feasible"):
+            # The flag and the numbers disagree. Reporting the worse of the two
+            # is right; describing it as a burn-through is not, because the
+            # temperatures do not show one -- the first draft of this printed
+            # "620 K against its own 700 K limit, -80 K past it", which is a
+            # confident sentence about nothing. Name the disagreement instead.
+            out.append({
+                "check": "regenerative cooling closes",
+                "passed": False,
+                "detail": (
+                    f"the cooling model reports that it does not close, while "
+                    f"the temperatures it reports do: {fuel} leaves the jacket "
+                    f"at {outlet:.0f} K against a {limit:.0f} K limit, a "
+                    f"{margin:.0f} K margin. Taken as not closing, because a "
+                    f"model contradicting itself has not established that the "
+                    f"engine survives"),
+                "severity": "fail"})
+        elif margin < margin_limit:
+            out.append({
+                "check": "regenerative cooling closes",
+                "passed": False,
+                "detail": (
+                    f"{fuel} leaves the jacket at {outlet:.0f} K against a "
+                    f"{limit:.0f} K limit, clearing it by only {margin:.0f} K "
+                    f"where the design loop demands {margin_limit:.0f} K. The "
+                    f"engine closes and the verdict is not established: this "
+                    f"is the band the loop exists to repair, and this design "
+                    f"was never run through it"),
+                "severity": "unverified"})
+        else:
+            out.append({
+                "check": "regenerative cooling closes",
+                "passed": True,
+                "detail": (
+                    f"{fuel} leaves the jacket at {outlet:.0f} K against a "
+                    f"{limit:.0f} K limit, clearing it by {margin:.0f} K"),
+                "severity": "pass"})
+    return out
+
+
 def was_not_analysed(result: dict) -> bool:
     """Did this component go unchecked, as opposed to checked and failed?
 
@@ -3252,6 +3359,10 @@ def main() -> int:
     # Written as a function rather than inline because a check that can only be
     # exercised by running a twenty-minute packet is a check nobody will test
     # at its boundaries, and the boundaries are the whole content here.
+    # Does the engine survive its own heat? Computed since the thermal section
+    # was written, printed in a table, and never once judged.
+    _assembly_findings.extend(engine_thermal_findings(thermal))
+
     _g_finding = payload_g_finding(
         float(p.trajectory.get("max_axial_g") or 0.0),
         getattr(args, "payload_qual_g", None))
