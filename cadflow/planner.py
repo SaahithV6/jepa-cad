@@ -64,6 +64,11 @@ from generate_propulsion_trajectory_corpus import (
 STRUCT_COEFF = 0.14
 CD = 0.42
 
+#: Liftoff thrust-to-weight per stage, the ladder build_stack_n sizes throats
+#: against. Named here so the engine mass model and the throat sizing cannot
+#: disagree about what thrust a stage produces.
+_LIFTOFF_TWR: tuple[float, ...] = (4.5, 3.0, 2.2, 2.0)
+
 #: Nose geometry the reference CD above is taken to describe. Shape reaches the
 #: trajectory from here: cd_multiplier returns exactly 1.0 for a tangent ogive,
 #: so the default vehicle flies precisely as it always did, and any other nose
@@ -800,9 +805,17 @@ def plan_sized(target_km: float, payload_kg: float, *,
               supported = payload_kg + sum(s.prop_mass_kg + s.struct_mass_kg
                                            for s in p.stack[i:])
               g_load = flown_g[i] if i < len(flown_g) else (4.5 if i == 0 else 3.0)
+              # Same two loads as in required_struct_coeff, and the same
+              # correction. This is a second copy of that construction, so the
+              # engine was sized on the shell bound here too -- which is why
+              # struct_coeff_solved stayed at 0.23 after the other call site
+              # was fixed and struct_coeff_used dropped to 0.19.
               thrust = supported * G0 * g_load
+              engine_thrust = supported * G0 * _LIFTOFF_TWR[min(
+                  i, len(_LIFTOFF_TWR) - 1)]
               m_struct, _parts = stage_structural_mass(
-                  st.prop_mass_kg, radius_m, thrust)
+                  st.prop_mass_kg, radius_m, thrust,
+                  engine_thrust_n=engine_thrust)
               total_struct += m_struct
               total_prop += st.prop_mass_kg
 
@@ -856,9 +869,26 @@ def required_struct_coeff(p, *, material_id: str | None = None) -> float:
     for i, st in enumerate(p.stack):
         supported = sum(s.prop_mass_kg + s.struct_mass_kg for s in p.stack[i:])
         g_load = flown_g[i] if i < len(flown_g) else (4.5 if i == 0 else 3.0)
+        # Two different loads, which were one number.
+        #
+        # The shells carry the worst axial load, taken as the mass at ignition
+        # times the peak acceleration -- an upper bound, since peak g arrives
+        # at burnout when most of that mass has gone, but a defensible one.
+        #
+        # The engine is sized by the thrust it produces, and that is the
+        # liftoff thrust-to-weight the stack was built at. Using the shell
+        # bound for it overstated the engine by 3.42x on the 50 kg to 400 km
+        # vehicle, and the engine is 85% of the structural mass, so the
+        # coefficient read 0.29 where real thrust gives 0.128 -- which is why
+        # this program's vehicles kept landing at twice the heaviest stage ever
+        # flown while the packet explained it as an effect of their size.
         thrust = supported * G0 * g_load
+        engine_thrust = supported * G0 * _LIFTOFF_TWR[min(
+            i, len(_LIFTOFF_TWR) - 1)]
         m_struct, _parts = stage_structural_mass(st.prop_mass_kg, radius_m,
-                                                 thrust, **mat)
+                                                 thrust,
+                                                 engine_thrust_n=engine_thrust,
+                                                 **mat)
         total_struct += m_struct
         total_prop += st.prop_mass_kg
     coeff = total_struct / max(total_struct + total_prop, 1e-6)

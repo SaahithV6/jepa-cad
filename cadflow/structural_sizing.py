@@ -128,7 +128,8 @@ def stage_structural_mass(prop_mass_kg: float, radius_m: float,
                           thrust_n: float, *, propellant_density: float = 1030.0,
                           density_kg_m3: float | None = None,
                           yield_pa: float | None = None,
-                          modulus_pa: float | None = None
+                          modulus_pa: float | None = None,
+                          engine_thrust_n: float | None = None
                           ) -> tuple[float, list[dict]]:
     """Structural mass of a stage, summed from its sized components.
 
@@ -162,8 +163,26 @@ def stage_structural_mass(prop_mass_kg: float, radius_m: float,
                   **thrust_struct.__dict__})
 
     shell_mass = sum(p["mass_kg"] for p in parts)
-    engine_mass = thrust_n / (9.80665 * ENGINE_THRUST_TO_WEIGHT)
+    # The engine is sized by the thrust it produces, which is not the peak
+    # axial load the shells carry.
+    #
+    # Callers pass thrust_n as the stage's worst-case axial load, computed as
+    # the mass at ignition times the peak acceleration. Those two conditions
+    # never co-occur: peak g arrives at burnout, when most of the propellant
+    # has gone. For the shells that is an upper bound and defensible. For the
+    # engine it is simply the wrong number, because the engine that flies
+    # produces its liftoff thrust throughout.
+    #
+    # On the 50 kg to 400 km vehicle the two differ by 3.42x -- 52.9 kN against
+    # a flown 15.5 kN -- and the engine is 85% of the structural mass, so the
+    # coefficient came out at 0.29 where the same vehicle sized on real thrust
+    # gives 0.128. Flown stages span 0.036 to 0.118, and the packet has been
+    # reporting its own vehicles as "above the flown range by 98%" and
+    # attributing it to their small size.
+    engine_thrust = float(thrust_n if engine_thrust_n is None else engine_thrust_n)
+    engine_mass = engine_thrust / (9.80665 * ENGINE_THRUST_TO_WEIGHT)
     parts.append({"name": "engine", "length_m": 0.0, "mass_kg": engine_mass,
+                  "thrust_n": engine_thrust,
                   "note": f"thrust/(g0 * T/W={ENGINE_THRUST_TO_WEIGHT:g})"})
     # Bulkheads, engine, plumbing scale with the stage; avionics, recovery and
     # separation hardware largely do not. Scaling everything with shell mass
