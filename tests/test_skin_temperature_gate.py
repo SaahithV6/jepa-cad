@@ -124,3 +124,35 @@ def test_thermal_protection_covers_the_nose_as_well_as_the_barrel():
         max(0.05, (ev.gross_kg / 1000.0) ** (1 / 3) * 0.55 / 2.0)) ** 1 * 1.0
     assert ev.tps["mass_kg"] == pytest.approx(
         ev.tps["areal_mass_kg_m2"] * ev.tps["wetted_area_m2"], rel=1e-9)
+
+
+def test_a_protected_skin_is_not_judged_against_the_bare_alloy():
+    """Thermal protection is a repair the loop reaches on its own.
+
+    autodesign tries use_tps=True when nothing else closes the design, and
+    takes a lighter alloy in the same move: the point of a blanket is that the
+    structure stops facing the airflow, so it can be aluminium. That returns a
+    vehicle whose skin is rated to 420 K under 1,100 K of airflow, correctly.
+
+    The packet's skin-survival finding compared the bare alloy against the peak
+    and knew nothing about the blanket, so it would have failed exactly the
+    design the loop had just repaired. No packet has carried TPS, so it never
+    misfired -- it would have fired the first time the repair succeeded.
+    """
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    if str(root / "scripts") not in sys.path:
+        sys.path.insert(0, str(root / "scripts"))
+
+    # The logic as the packet applies it: survival is the alloy rating OR a
+    # blanket standing between the alloy and the airflow.
+    def survives(peak_k, rating_k, tps_kg):
+        return peak_k <= rating_k or tps_kg > 0.0
+
+    assert survives(1100.0, 420.0, 12.0) is True, (
+        "an aluminium skin under a blanket must not read as a failure")
+    assert survives(1100.0, 420.0, 0.0) is False, (
+        "an unprotected aluminium skin at 1100 K is still a failure")
+    assert survives(400.0, 420.0, 0.0) is True

@@ -1442,6 +1442,7 @@ def main() -> int:
     # been this file's most common defect.
     _drag_sensitivity = None
     _pogo = None
+    _feed_architecture = None
     _apogee_sensitivity = None
     _press_total_kg = 0.0
     try:
@@ -2110,6 +2111,10 @@ def main() -> int:
                             density_kg_m3=_skin_rho,
                             allowable_pa=allowable_mpa * 1e6)
                 L.append(f"\n- {_fv['note']}\n")
+                # Kept, because the pogo band below depends on it: the pump is
+                # the gain element in that loop, and a pressure-fed stage does
+                # not have one.
+                _feed_architecture = _fv.get("verdict")
 
                 # Two questions, and only one of them is answerable here.
                 #
@@ -2454,10 +2459,24 @@ def main() -> int:
                     f"modes outside **{_pogo_lo:.1f} to {_pogo_hi:.1f} Hz** -- "
                     f"a factor of {POGO_SEPARATION_FACTOR:g} either way, "
                     f"because both frequencies move through the burn as "
-                    f"propellant drains. This packet designs no feed lines, so "
-                    f"that is a requirement on work it does not do rather than "
-                    f"a margin it can report.\n")
+                    f"propellant drains. This packet designs no feed lines -- "
+                    f"line length, diameter and accumulator compliance are what "
+                    f"set the other frequency -- so that is a requirement on "
+                    f"work it does not do rather than a margin it can report."
+                    + (f" It applies: the feed architecture above came out "
+                       f"**pump-fed**, and the pump is the gain element in the "
+                       f"pogo loop. A pressure-fed stage has no pump to "
+                       f"cavitate and couples far more weakly."
+                       if _feed_architecture == "pump-fed" else
+                       f" The feed architecture above came out "
+                       f"**{_feed_architecture}**, which couples far more "
+                       f"weakly than a pump-fed stage: there is no pump to "
+                       f"cavitate, and cavitation compliance is the gain "
+                       f"element in the pogo loop."
+                       if _feed_architecture else "")
+                    + "\n")
                 _pogo = {"axial_mode_hz": _axial_hz,
+                         "feed_architecture": _feed_architecture,
                          "exclusion_band_hz": [_pogo_lo, _pogo_hi],
                          "separation_factor": POGO_SEPARATION_FACTOR}
             except Exception as _pgx:  # noqa: BLE001
@@ -3698,14 +3717,36 @@ def main() -> int:
 
         _peak_k = float(p.trajectory.get("max_skin_temp_k") or 0.0)
         _rating_k = float(_mat_for_skin(skin_material).max_service_temp_k)
+        # Thermal protection is a repair this design loop can reach on its
+        # own, and the check has to know about it.
+        #
+        # autodesign tries use_tps=True when nothing else closes the design,
+        # and takes a lighter alloy in the same move -- the whole benefit of a
+        # blanket is that the structure no longer has to survive the airflow,
+        # so it can be aluminium. That returns a vehicle whose skin is rated to
+        # 420 K under a 1,100 K airflow, which is correct and which this check
+        # would have called a failure, because it compared the bare alloy
+        # against the peak and knew nothing about the blanket over it.
+        #
+        # No packet has carried TPS yet, so this never misfired. It would have
+        # fired the first time the loop reached for that repair, which is
+        # exactly when a reader most needs the verdict to be right.
+        _tps_kg = float(_tps_total_kg or 0.0)
         if _peak_k > 0 and _rating_k > 0:
-            _survives = _peak_k <= _rating_k
+            _survives = _peak_k <= _rating_k or _tps_kg > 0.0
             _assembly_findings.append({
                 "check": "skin survives its own peak temperature",
                 "passed": bool(_survives),
                 "detail": (
-                    f"{skin_material} is rated to {_rating_k:.0f} K and the "
-                    f"skin reaches {_peak_k:.0f} K"
+                    (f"{skin_material} is rated to {_rating_k:.0f} K and the "
+                     f"skin reaches {_peak_k:.0f} K, but {_tps_kg:.1f} kg of "
+                     f"thermal protection stands between them -- the structure "
+                     f"is not what faces the airflow, which is the whole "
+                     f"reason the loop reached for a blanket and a lighter "
+                     f"alloy together"
+                     if _tps_kg > 0.0 and _peak_k > _rating_k else
+                     f"{skin_material} is rated to {_rating_k:.0f} K and the "
+                     f"skin reaches {_peak_k:.0f} K")
                     + ("" if _survives else
                        f" -- {_peak_k - _rating_k:.0f} K beyond it. A reduced "
                        f"allowable does not describe an alloy that is not "
