@@ -464,6 +464,53 @@ APOGEE_CHECK = "the vehicle reaches the apogee it was asked for"
 #: considers solved.
 APOGEE_CONVERGED_PCT = 1.5
 
+#: Checks any vehicle can make, whatever its mission or propellant.
+#:
+#: Every one is computed from the flight vehicle and its trajectory. Both are
+#: built from the planner's stack before a single component is meshed, so none
+#: of these depends on gmsh, CalculiX, cantera or OpenFOAM being present. If
+#: one is absent from a packet, a block raised -- it is not a capability the
+#: run legitimately lacked.
+#:
+#: Deliberately not the full list. Fin flutter needs fins that static margin
+#: sized, the engine thermal pair needs a combustion model, and the component
+#: findings need a mesher; those go missing for real reasons and report
+#: themselves as unverified when they do.
+CORE_FINDINGS = (
+    "architecture holds at its own structural coefficient",
+    "design incidence covers the wind at max-Q",
+    "flexible mode stabilisation",
+    "mass budget holds the vehicle",
+    "payload survives peak axial acceleration",
+    "skin buckling",
+    "skin survives its own peak temperature",
+    "thrust vector control authority",
+    APOGEE_CHECK,
+)
+
+#: Core checks that need a propellant with a free surface.
+#:
+#: A cast grain has no ullage, no tank wall and nothing to slosh. Reporting
+#: these as dropped for a solid would be inventing a gap, which is the mirror
+#: of the defect this whole guard exists to catch.
+CORE_LIQUID_FINDINGS = (
+    "each stage can afford its own tankage",
+    "slosh / pitch-mode separation",
+    "tank wall under pressure",
+)
+
+
+def missing_core_findings(findings: list[dict], *,
+                          has_liquid: bool = True) -> list[str]:
+    """Which checks this vehicle could have answered produced no finding.
+
+    Returns names, in the order they are declared above, so the packet reports
+    a stable list rather than whatever order a set iterates in.
+    """
+    present = {f.get("check") for f in findings}
+    expected = CORE_FINDINGS + (CORE_LIQUID_FINDINGS if has_liquid else ())
+    return [name for name in expected if name not in present]
+
 
 def apogee_finding(requested_km: float, achieved_km: float) -> dict | None:
     """Did the vehicle reach the altitude the specification asked for?
@@ -4271,6 +4318,41 @@ def main() -> int:
         getattr(args, "payload_qual_g", None))
     if _g_finding is not None:
         _assembly_findings.append(_g_finding)
+
+    # A check that did not run reads exactly like one that passed.
+    #
+    # Findings are appended from a dozen blocks, most wrapped in a try that
+    # prints its reason to stdout and moves on. A block that raises therefore
+    # deletes its verdict from the packet, and nothing downstream can tell the
+    # difference between a question answered well and a question never asked.
+    #
+    # Replacing a hardcoded slosh acceleration left a second use of the same
+    # variable raising NameError. The report swallowed it as "assembly flight
+    # loads unavailable" and three findings vanished -- slosh separation,
+    # flexible mode stabilisation and thrust vector control authority. The run
+    # exited zero and the packet looked healthy. It was caught by diffing the
+    # finding list against an earlier packet, which is a habit and not a guard.
+    #
+    # Reported as unverified rather than failed, because a dropped check is an
+    # unanswered question and not a broken vehicle. That makes the packet
+    # INCOMPLETE, which is the honest status for an analysis with a hole in it.
+    _core_missing = missing_core_findings(_assembly_findings,
+                                          has_liquid=_has_liquid)
+    if _core_missing:
+        _assembly_findings.append({
+            "check": "every check that should have run, ran",
+            "passed": False,
+            "severity": "unverified",
+            "detail": (
+                f"{len(_core_missing)} check(s) this vehicle should be able to "
+                f"answer produced no finding: {', '.join(_core_missing)}. Each "
+                f"is computed from the flight vehicle and its trajectory, both "
+                f"of which exist before any component is meshed, so none of "
+                f"them depends on a solver. Their absence means the block "
+                f"raised and the reason went to stdout rather than into this "
+                f"document -- look there. Nothing below should be read as "
+                f"covering what they would have covered."),
+        })
 
     # Recount the findings after everything has been appended.
     #
