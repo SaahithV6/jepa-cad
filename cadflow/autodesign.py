@@ -715,7 +715,38 @@ def _right_size_material(payload_kg, apogee_km, knobs, ev, limits):
     got = evaluate(payload_kg, apogee_km, trial, limits)
     if not got.feasible:
         return None
-    if _charged_mass(got) >= _charged_mass(ev) - 1e-9:
+
+    # Charged mass cannot see the skin material at all.
+    #
+    # gross_kg comes from planning at the *asserted* structural coefficient,
+    # which does not depend on what the skin is made of, so _charged_mass(got)
+    # came out identical to _charged_mass(ev) for every candidate and this gate
+    # rejected every swap it was ever offered. The downgrade path existed and
+    # could not fire: the 1000 kg vehicle converged on Inconel-718 at 8190
+    # kg/m3, needing a 0.180 structural coefficient it does not quite meet,
+    # while Ti-6Al-4V at 4430 is feasible and needs 0.155.
+    #
+    # That looked like a one-way ratchet -- upgrade on a hot reading, never
+    # come back down -- and it was really a comparison made on a quantity that
+    # does not respond to the choice.
+    #
+    # The required coefficient is what responds, and structure is dead mass:
+    # its elasticity on apogee is about -0.74, so a lower requirement is a
+    # lighter vehicle at closure. Mass still decides when it can, which keeps
+    # the TPS trade -- where the blanket really does change gross -- working as
+    # it did.
+    mass_now, mass_new = _charged_mass(ev), _charged_mass(got)
+    if mass_new < mass_now - 1e-9:
+        return (trial, got)
+    if mass_new > mass_now + 1e-9:
+        return None
+
+    req_now = float(getattr(ev, "struct_coeff_required", 0.0) or 0.0)
+    req_new = float(getattr(got, "struct_coeff_required", 0.0) or 0.0)
+    if req_now <= 0.0 or req_new <= 0.0:
+        # Nothing to compare on; keep what flies rather than swap on a guess.
+        return None
+    if req_new >= req_now - 1e-6:
         return None
     return (trial, got)
 
