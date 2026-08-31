@@ -69,3 +69,7 @@ artifacts/verification/packet_*/vehicle/
 # Shell-element working directory inside a packet. The barrel deck and its FRD
 # are regenerated in under a second; the result is in PACKET.md and PACKET.json.
 artifacts/verification/packet_*/shell_flight_barrel/
+
+# Vendored upstream clones. These carry their own .git directories, so a
+# bare "git add -A" stages 48 embedded repositories and stalls the commit.
+data/raw_downloads/external/
