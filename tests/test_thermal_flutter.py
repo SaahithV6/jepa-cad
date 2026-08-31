@@ -13,12 +13,25 @@ therefore *exactly* the critical point, not approximately. Testing that
 numerically is what exposed the atmosphere: Vf*sqrt(rho) should have been
 constant and drifted 15% instead.
 
-The modulus is not constant. The fin sits at 476 to 596 K at max-Q on these
-vehicles and reaches 1010 K later, and the flutter check used the catalogue's
-room-temperature value throughout. On an aluminium fin the softening beats the
-falling dynamic pressure and the critical point moves off max-Q entirely -- to
-14.5 km, with 11.4% less margin. Sizing at max-Q was publishing a number known
-to be optimistic for a failure mode that gives no warning.
+The modulus is not constant, so the margin really goes as sqrt(G(T)/2q) and
+the critical point can move. Whether it does is a question about the fin's
+temperature, and the first answer here was wrong.
+
+Those temperatures came from ``skin_temp_k``, which is radiation equilibrium
+-- what the part would reach sitting at that condition forever. On that basis
+the fin read 596 K at max-Q and 776 K at 14.5 km, the softening beat the
+falling dynamic pressure, the critical point moved to 14.5 km and the 1000 kg
+vehicle's requirement went from 25.6 to 30.1 mm.
+
+Integrating the fin's own heat balance says it is at 300 K at max-Q. A 23.6 mm
+aluminium fin has a thermal time constant of minutes and max-Q arrives 23 s
+after liftoff, so it has barely begun to warm. The knockdown is under 2%, the
+critical point is max-Q again exactly as the constant-modulus algebra says,
+and the requirement is back to 25.6 mm.
+
+Both directions were errors of the same kind: judging a part by a temperature
+nothing established it reaches. The sweep is still what decides -- a thin fin
+does heat fast enough to matter -- but it now runs on flown temperatures.
 """
 
 from __future__ import annotations
@@ -285,3 +298,87 @@ def test_the_skin_temperature_is_not_carried_forward_into_vacuum():
     assert all(s["skin_temp_k"] is None for s in high), (
         "the skin model does not apply in vacuum and must report no answer "
         "rather than the last one it had")
+
+
+# ------------------------------------- the temperature the sweep should use
+def test_the_sweep_prefers_the_flown_temperature_over_the_bound():
+    """skin_temp_k is radiation equilibrium and runs about twice the flown value.
+
+    Judging a stiffness knockdown by it overstates the softening, which
+    overstates the thickness the fin needs. The first version of this sweep did
+    exactly that: it moved the critical point off max-Q to 14.5 km and raised
+    the 1000 kg vehicle's requirement from 25.6 to 30.1 mm, on a fin the flown
+    integration puts at 300 K rather than the 596 K equilibrium claimed. A
+    23.6 mm aluminium fin has a thermal time constant of minutes and max-Q
+    arrives 23 s after liftoff.
+    """
+    # Chosen inside the curve's data range on purpose. The first version used
+    # 900 and 950 K, both past aluminium's last knot at 773 K where retention
+    # is held flat, so the two points had identical stiffness and the premise
+    # -- that equilibrium temperatures move the critical point -- was never
+    # exercised.
+    rows = _history([(10.0, 9_800.0, 188e3, 596.0),
+                     (20.0, 15_000.0, 140e3, 790.0)])
+    assert (modulus_retention("aluminum", 596.0)[0]
+            != modulus_retention("aluminum", 790.0)[0]), (
+        "fixture: the two temperatures must differ in stiffness")
+
+    # equilibrium temperatures alone soften the fin badly at 15 km
+    hot_worst, _ = critical_point(rows, category="aluminum")
+    assert hot_worst.altitude_m == 15_000.0
+
+    # the flown temperatures say it is barely warm, and max-Q governs again
+    for row, flown in zip(rows, (310.0, 330.0)):
+        row["skin_temp_transient_k"] = flown
+    cool_worst, cool_q = critical_point(rows, category="aluminum")
+    assert cool_worst.altitude_m == cool_q.altitude_m == 9_800.0
+    assert cool_worst.skin_temp_k == 310.0
+    assert cool_worst.retention > 0.99
+
+
+def test_equilibrium_is_used_when_no_transient_was_integrated():
+    """Falling back is the conservative direction, so it must still work.
+
+    A caller that could not integrate a transient -- no specific heat on file,
+    a Biot number outside the lumped range -- gets the bound, which overstates
+    the softening rather than understating it.
+    """
+    rows = _history([(10.0, 9_800.0, 188e3, 900.0)])
+    assert "skin_temp_transient_k" not in rows[0]
+    worst, _ = critical_point(rows, category="aluminum")
+    assert worst.skin_temp_k == 900.0
+
+
+def test_a_thick_fin_barely_heats_before_max_q():
+    """Thermal mass is why the knockdown vanished on these vehicles.
+
+    Not a claim about fins in general: it is measured for the thickness the
+    design carries, and a thin fin on the same trajectory runs much hotter.
+    """
+    from cadflow.multistage import integrate_stack
+    from cadflow.planner import (NOSE_FINENESS, NOSE_SHAPE, drag_coefficient,
+                                 plan)
+    from cadflow.thermal import transient_skin_temperature
+
+    p = plan(4000.0, 5.0)
+    dia = max(0.10, (p.gross_kg / 1000.0) ** (1.0 / 3.0) * 0.55)
+    length = max(1.0, 10.0 * dia)
+    flown = integrate_stack(p.stack, 5.0,
+                            cd=drag_coefficient(NOSE_SHAPE, NOSE_FINENESS),
+                            ref_area_m2=math.pi * (dia / 2) ** 2,
+                            ref_length_m=length, dt=0.2,
+                            pitchover_angle=math.radians(3.0), history=True)
+    hist = flown["history"]
+    at_q = max(range(len(hist)), key=lambda i: hist[i]["q_pa"])
+
+    temps = {}
+    for mm in (1.0, 24.0):
+        out = transient_skin_temperature(
+            hist, areal_capacity_j_m2k=2700 * (mm / 1000.0) * 900,
+            length_m=length, thickness_m=mm / 1000.0, conductivity_w_mk=167.0)
+        temps[mm] = out["profile_k"][at_q]
+
+    assert temps[24.0] < temps[1.0], "thermal mass must cool the thicker fin"
+    assert temps[24.0] < 320.0, "a thick fin is barely above ambient at max-Q"
+    assert temps[1.0] > temps[24.0] + 50.0, (
+        "a 1 mm fin should be meaningfully hotter, or the mechanism is absent")

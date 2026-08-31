@@ -267,14 +267,26 @@ def critical_point(history: list[dict], *, category: str,
     """
     from cadflow.space_materials import modulus_retention
 
+    # Prefer the flown temperature over the equilibrium one.
+    #
+    # skin_temp_k is radiation equilibrium -- what the fin would reach sitting
+    # at that condition forever -- and it runs about twice the flown value on
+    # these trajectories. Judging a stiffness knockdown by it overstates the
+    # softening and so overstates the thickness the fin needs. The caller
+    # annotates the history with skin_temp_transient_k when it has integrated
+    # one; this falls back to equilibrium so a caller without one still gets a
+    # conservative answer rather than none.
+    def _fin_temp(step: dict) -> float | None:
+        return step.get("skin_temp_transient_k") or step.get("skin_temp_k")
+
     steps = [s for s in history
-             if s.get("q_pa", 0.0) > 1.0 and s.get("skin_temp_k")
+             if s.get("q_pa", 0.0) > 1.0 and _fin_temp(s)
              and (until_s is None or s.get("t_s", 0.0) <= until_s)]
     if not steps:
         return None
 
     def score(step: dict) -> tuple[float, float]:
-        ret, _ = modulus_retention(category, float(step["skin_temp_k"]))
+        ret, _ = modulus_retention(category, float(_fin_temp(step)))
         return math.sqrt(ret / step["q_pa"]), ret
 
     at_q = max(steps, key=lambda s: s["q_pa"])
@@ -285,7 +297,7 @@ def critical_point(history: list[dict], *, category: str,
     def point(step: dict, margin: float, ret: float) -> CriticalPoint:
         return CriticalPoint(
             altitude_m=float(step["altitude_m"]), q_pa=float(step["q_pa"]),
-            skin_temp_k=float(step["skin_temp_k"]), retention=ret,
+            skin_temp_k=float(_fin_temp(step)), retention=ret,
             velocity_ms=float(step["velocity_ms"]),
             pressure_pa=float(step["pressure_pa"]),
             ambient_temp_k=float(step["ambient_temp_k"]),

@@ -540,6 +540,9 @@ def transient_skin_temperature(history: list[dict], *,
 
     eps = max(1e-6, float(emissivity))
     temp = float(initial_temp_k)
+    # Temperature at each input step, so a caller judging a margin along the
+    # trajectory can use the flown temperature instead of the equilibrium one.
+    profile: list[float] = []
     peak = temp
     peak_alt = 0.0
     max_biot = 0.0
@@ -570,10 +573,12 @@ def transient_skin_temperature(history: list[dict], *,
                - eps * SIGMA_SB * (temp ** 4 - t_amb ** 4))
         temp = max(1.0, temp + net * dt / areal_capacity_j_m2k)
         max_step = max(max_step, dt)
+        profile.append(temp)
         if temp > peak:
             peak, peak_alt = temp, float(step.get("altitude_m") or 0.0)
 
     return {
+        "profile_k": profile,
         "peak_temp_k": peak,
         "peak_altitude_m": peak_alt,
         "final_temp_k": temp,

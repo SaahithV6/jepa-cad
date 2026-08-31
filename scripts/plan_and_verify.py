@@ -1074,6 +1074,13 @@ def main() -> int:
         print(f"trajectory profile unavailable: "
               f"{type(_hexc).__name__}: {_hexc}", flush=True)
 
+    # Each part's transient is integrated where that part's thickness is
+    # known, because thermal mass is the whole mechanism and the parts are not
+    # alike: the flight fin is 23.6 mm of aluminium where the skin is about 4,
+    # so it carries roughly six times the heat capacity per unit area and runs
+    # far cooler through the same flight. One profile shared between them would
+    # be a single source of the wrong number.
+
     nose_len = 4.0 * flight_r
     prof = nose_profile(flight_r, nose_len, "ogive", 4000)
     root_le = 2.0 * flight_r
@@ -4235,6 +4242,11 @@ def main() -> int:
         # which is now measured rather than assumed.
         _fl_skin = p.trajectory.get("max_q_skin_temp_k")
         _fl_retention, _fl_family = 1.0, None
+        # Bound before the branch that fills them: the fin-transient block
+        # below reads both, and leaving them conditional turned a propellant
+        # with no skin temperature into a NameError reported as "unavailable".
+        _fl_mat, _fl_cat = None, ""
+        from cadflow.space_materials import modulus_retention
         if _fl_skin:
             from cadflow.space_materials import (
                 MATERIALS_BY_ID as _MBI, modulus_retention)
@@ -4250,8 +4262,76 @@ def main() -> int:
         # different vehicle. One extra integration; the search has already run
         # thousands.
         _fl_sweep = None
+        # Initialised outside the try: the prose below quotes it, and an
+        # import failure would otherwise turn a missing sweep into a NameError
+        # swallowed as "flutter unavailable".
+        _fin_t = 0.0
+        # This fin's own peak temperature while it is still attached, and the
+        # stiffness it retains there. Measured on this vehicle rather than
+        # quoted from another one -- an earlier revision printed figures taken
+        # from a different mission on every packet.
+        _fl_hot_k = 0.0
+        _fl_hot_ret = 1.0
+        _fl_mq_s = 0.0
         try:
             from cadflow.fin_flutter import critical_point as _fl_crit
+
+            # The fin's own temperature history, at the fin's own thickness.
+            #
+            # Every history row carries skin_temp_k, which is radiation
+            # equilibrium -- what the part would reach sitting at that
+            # condition forever -- and runs about twice the flown value here.
+            # Judging the stiffness knockdown by it overstates the softening,
+            # and so overstates the thickness the fin needs.
+            #
+            # Integrated at the fin's thickness rather than the skin's: the
+            # flight fin is several times thicker, so it has several times the
+            # thermal mass per unit area and heats far more slowly.
+            _fin_t = float(fins.get("thickness_m") or 0.0)
+            if _fin_t <= 0.0:
+                from cadflow.assembly import fin_thickness_m as _fin_t_fn
+
+                _fin_t = _fin_t_fn(fins["span_m"])
+            try:
+                from cadflow.thermal import (
+                    transient_skin_temperature as _fin_tr)
+                from cadflow.space_materials import (
+                    specific_heat_j_kgk as _fin_cp)
+
+                _cp = _fin_cp(_fl_cat) if _fl_skin else None
+                if _cp and _fl_mat is not None and _fin_t > 0.0:
+                    _ft = _fin_tr(
+                        _flight_history,
+                        areal_capacity_j_m2k=(float(_fl_mat.density_kg_m3)
+                                              * _fin_t * _cp),
+                        length_m=max(1.0, 2.0 * flight_r * 10.0),
+                        thickness_m=_fin_t,
+                        conductivity_w_mk=float(
+                            _fl_mat.thermal_conductivity_w_mk or 0.0) or None)
+                    if _ft and _ft.get("lumped_valid") is not False and _ft.get(
+                            "stable") is not False:
+                        for _row, _tk in zip(_flight_history,
+                                             _ft.get("profile_k") or []):
+                            _row["skin_temp_transient_k"] = _tk
+                        _sep_s = (_flight_seps[0] if _flight_seps
+                                  else float("inf"))
+                        _attached = [t for t, _r in zip(
+                            _ft.get("profile_k") or [], _flight_history)
+                            if _r.get("t_s", 0.0) <= _sep_s
+                            and _r.get("q_pa", 0.0) > 1000.0]
+                        _mq = max((r for r in _flight_history
+                                   if r.get("t_s", 0.0) <= _sep_s),
+                                  key=lambda r: r.get("q_pa", 0.0),
+                                  default=None)
+                        if _mq is not None:
+                            _fl_mq_s = float(_mq.get("t_s") or 0.0)
+                        if _attached:
+                            _fl_hot_k = max(_attached)
+                            _fl_hot_ret = modulus_retention(
+                                _fl_cat, _fl_hot_k)[0]
+            except Exception as _fexc:  # noqa: BLE001
+                print(f"fin transient temperature unavailable: "
+                      f"{type(_fexc).__name__}: {_fexc}", flush=True)
 
             # The fins leave with stage 1, so a point after separation
             # describes a vehicle that has none.
@@ -4273,6 +4353,15 @@ def main() -> int:
         # it was optimistic would be publishing a requirement known to be
         # wrong, for a failure mode that gives no warning.
         _fl_at = "max-Q"
+        if _fl_sweep is not None and _fl_sweep[0].relative_margin >= 0.98:
+            # Max-Q stays critical, but the sweep still carries the flown
+            # temperature there. Leaving the equilibrium-derived knockdown in
+            # place would make the two branches of this check disagree about
+            # how hot the same fin was.
+            _fl_atq_pt = _fl_sweep[1]
+            _fl_g *= _fl_atq_pt.retention / max(_fl_retention, 1e-9)
+            _fl_retention = _fl_atq_pt.retention
+            _fl_skin = _fl_atq_pt.skin_temp_k
         if _fl_sweep is not None and _fl_sweep[0].relative_margin < 0.98:
             _fl_worst_pt = _fl_sweep[0]
             _fl_v = _fl_worst_pt.velocity_ms
@@ -4301,19 +4390,39 @@ def main() -> int:
                 f"of at least **{_fl_t_min*1000:.1f} mm** "
                 f"({_fl_tc:.3f} of root chord) in {skin_material} to clear "
                 f"flutter by {_FL_MARGIN:.2f}.\n")
-            if _fl_skin:
+            if _fl_skin and _fl_retention < 0.98:
                 L.append(
-                    f"The fin is at **{_fl_skin:.0f} K** there, not room "
-                    f"temperature, so this uses {100*_fl_retention:.0f}% of "
-                    f"the catalogue modulus "
+                    f"The fin is at **{_fl_skin:.0f} K** there, so this uses "
+                    f"{100*_fl_retention:.0f}% of the catalogue modulus "
                     f"({_fl_family} family retention curve). Flutter speed "
-                    f"goes as sqrt(G), so ignoring that overstates the "
+                    f"goes as sqrt(G), so ignoring that would overstate the "
                     f"boundary by {100*(_fl_retention**-0.5 - 1):.0f}% in the "
-                    f"unsafe direction. Peak skin temperature is "
+                    f"unsafe direction.\n")
+            elif _fl_skin:
+                L.append(
+                    f"The fin is at **{_fl_skin:.0f} K** there and retains "
+                    f"{100*_fl_retention:.0f}% of its catalogue modulus, so "
+                    f"the thermal knockdown is not what sizes it. Max-Q "
+                    f"arrives about {_fl_mq_s:.0f} s after liftoff, and this "
+                    f"{_fin_t*1000:.0f} mm {skin_material} fin has a thermal "
+                    f"time constant of minutes, so it has barely begun to "
+                    f"heat -- thermal mass goes as thickness, so a thin fin "
+                    f"on the same trajectory would run hotter and take a real "
+                    f"knockdown.\n")
+                if _fl_hot_k:
+                    L.append(
+                        f"This fin does reach {_fl_hot_k:.0f} K later in the "
+                        f"ascent, while it is still attached, retaining "
+                        f"{100*_fl_hot_ret:.0f}% of its modulus there. Dynamic "
+                        f"pressure has fallen far enough by then that max-Q "
+                        f"still governs, which is what the sweep below "
+                        f"measures rather than assumes.\n")
+                L.append(
+                    f"All of this is judged on the temperature the fin "
+                    f"reaches, not the radiation-equilibrium bound, which on "
+                    f"this trajectory peaks at "
                     f"{float(p.trajectory.get('max_skin_temp_k') or 0):.0f} K "
-                    f"at "
-                    f"{float(p.trajectory.get('max_skin_temp_altitude_m') or 0)/1000:.1f}"
-                    f" km, well above max-Q.\n")
+                    f"and is not reached by anything with thermal mass.\n")
                 try:
                     from cadflow.space_materials import (
                         retention_curve_limit_k as _fl_lim)
