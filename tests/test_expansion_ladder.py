@@ -104,3 +104,50 @@ def test_a_degenerate_plan_reports_nothing_rather_than_zero():
         trajectory: dict = {}
 
     assert expansion_ratio_gap(_Empty()) is None
+
+
+def test_the_ignition_optimum_is_not_the_flight_optimum():
+    """A first stage is deliberately over-expanded when it lights.
+
+    expansion_ratio_gap compares against the thrust optimum at the ambient
+    each stage *ignites* in. For an upper stage that is close enough -- it
+    lights near vacuum and stays there. For a first stage it is the wrong
+    reference: it burns from sea level upward, and the ratio that maximises
+    thrust at liftoff is not the one that maximises apogee.
+
+    The packet briefly said stage 1 was getting a free improvement, being
+    "lighter and higher thrust" at its sea-level optimum. Flying it says
+    otherwise, and by a wide margin.
+    """
+    import cadflow.planner as planner
+
+    base = planner.plan(2000.0, 1000.0)
+    total = sum(s.prop_mass_kg for s in base.stack)
+    real = planner.eps_ladder_value
+    try:
+        flown = {}
+        for eps1 in (8.0, 12.0):
+            planner.eps_ladder_value = (
+                lambda i, _e=eps1: _e if i == 0 else real(i))
+            flown[eps1], *_ = planner.fly_plan(
+                total, base.split, 1000.0, 55e5, "lox_rp1", 1.5)
+    finally:
+        planner.eps_ladder_value = real
+
+    assert flown[12.0] > flown[8.0], (
+        f"the ladder's eps 12 flies {flown[12.0]:.1f} km against "
+        f"{flown[8.0]:.1f} km at the sea-level optimum of 8; if this inverts, "
+        f"the ladder really is over-expanded and the packet should say so")
+    assert (flown[12.0] - flown[8.0]) / flown[12.0] > 0.02, (
+        "the margin should be large enough to be a real effect rather than "
+        "solver noise")
+
+
+def test_the_report_does_not_call_an_ignition_saving_free():
+    """The wording that was wrong, pinned so it does not return."""
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "scripts"
+           / "plan_and_verify.py").read_text()
+    assert "nothing is traded there" not in src
+    assert "ignition-ambient comparisons" in src

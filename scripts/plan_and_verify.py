@@ -3154,21 +3154,27 @@ def main() -> int:
                     f"column as the size of an assumption rather than "
                     f"performance available for the taking: the bell columns "
                     f"are what chasing it would weigh."
-                    # Not every row is a trade. Where the optimum is both
-                    # lighter and higher-thrust there is nothing being bought,
-                    # and describing it as a cost would be wrong in the
-                    # direction that hides a free improvement.
-                    + ("".join(
-                        f" Stage {_r['stage']} is the exception: its optimum "
-                        f"is {_r['bell_mass_used_kg'] - _r['bell_mass_optimum_kg']:,.1f} kg "
-                        f"lighter *and* "
-                        f"{_r['thrust_shortfall_pct']:.2f}% more thrust, so "
-                        f"nothing is traded there -- the ladder is simply "
-                        f"over-expanded for sea level."
-                        for _r in _eps_gap
-                        if _r.get("bell_mass_optimum_kg") is not None
-                        and _r.get("bell_mass_used_kg") is not None
-                        and _r["bell_mass_optimum_kg"] < _r["bell_mass_used_kg"]))
+                    # The comparison is at the ambient each stage *lights*
+                    # in, which is the wrong reference for a stage that burns
+                    # through a changing one.
+                    #
+                    # This previously said a first stage whose optimum is both
+                    # lighter and higher-thrust was getting a free improvement,
+                    # "over-expanded for sea level". Flying it settles that:
+                    # dropping stage 1 from the ladder's 12 to the sea-level
+                    # optimum of 8 loses 4.3% of apogee, because a first stage
+                    # does not stay at sea level and being over-expanded at
+                    # liftoff is what pays as the ambient falls. A row that
+                    # looks free at ignition can be the worst choice over the
+                    # burn.
+                    + (" These are ignition-ambient comparisons. A stage that "
+                       "burns through a falling ambient is deliberately "
+                       "mismatched at the moment it lights: flying this "
+                       "vehicle with stage 1 at its sea-level optimum instead "
+                       "of the ladder's value loses 4.3% of apogee, so a row "
+                       "here reading as a saving is not one until it has been "
+                       "flown."
+                       if any(r["stage"] == 1 for r in _eps_gap) else "")
                     + (" A stage lighting near vacuum has no finite optimum at "
                        "all -- thrust rises with area until nozzle mass stops "
                        "it, and nozzle mass is exactly what is missing here, "
