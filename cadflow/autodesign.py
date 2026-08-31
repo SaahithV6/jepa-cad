@@ -33,6 +33,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field, replace
 
+from cadflow.space_materials import SPACE_MATERIALS
+
 #: Design limits. Each is a real constraint with a real consequence, and each
 #: has a knob below that moves it.
 #: A limit at or above this is not a limit. No structural alloy survives 1e8 K
@@ -586,6 +588,16 @@ _DAMPING = 0.8
 #: tight, infeasible, or no longer paying.
 _STRUCT_WALK_STEPS = 4
 
+#: Categories a load-bearing skin can be made from. TPS, polymer and ceramic
+#: grades are in the catalogue as insulation and seals, not as structure.
+_STRUCTURAL_CATEGORIES = ("aluminum", "titanium", "steel", "superalloy")
+
+#: How many of the lightest structural alloys the blanket trade flies.
+#:
+#: Each costs an evaluate plus a structural walk, so this is a real cost. Three
+#: reaches the whole aluminium family, which is where the trade is decided.
+_TPS_TRADE_CANDIDATES = 3
+
 
 def remedy(knobs: Knobs, violations: list[Violation]) -> Knobs:
     """Move the knobs in the directions the violations call for.
@@ -692,7 +704,113 @@ def _choose_nose_shape(payload_kg, apogee_km, knobs, ev, limits):
     return best if best[0] is not knobs else None
 
 
-def _right_size_structure(payload_kg, apogee_km, knobs, ev, limits):
+def _trade_thermal_protection(payload_kg, apogee_km, knobs, ev, limits):
+    """Is a blanket over a light alloy lighter than a bare heavy one?
+
+    use_tps was a last resort, not a trade. It is reached only when no alloy
+    survives the airflow at all, or when the tankage cannot close -- so a
+    design whose skin the airflow forces to titanium or Inconel never asks
+    whether a few kilograms of aerogel would let it be aluminium instead. The
+    Knobs docstring has named this limitation the whole time: the loop "has no
+    way to notice that a blanket over a light alloy can weigh less than a bare
+    heavy one".
+
+    It is not a small effect, because the blanket is tiny and the density
+    difference is not. Aluminium is 2700 kg/m3 against 4430 for titanium and
+    8190 for Inconel, and the structure is most of the vehicle:
+
+        1000 kg to 2,000 km   17,756 -> 15,601 kg   -12.1%   34.2 kg blanket
+        100 kg to 1,000 km     1,087 ->    852 kg   -21.6%    4.4 kg blanket
+        50 kg to 400 km          318 ->    283 kg   -10.9%    1.9 kg blanket
+        5 kg to 4,000 km         288 ->    271 kg    -5.9%    3.2 kg blanket
+
+    Tried in both directions, which is the point of the audit that found it: a
+    knob that can only be turned on is the same defect as one that can only be
+    turned up. If the design no longer needs its blanket -- and the transient
+    skin temperature model cut these temperatures roughly in half, so some no
+    longer do -- taking it off has to be reachable too.
+
+    Charged mass decides, and it counts the blanket, so neither side gets a
+    free win.
+    """
+    want_tps = not knobs.use_tps
+
+    # Fly the candidates rather than trust a figure of merit.
+    #
+    # best_material_for(protected=True) answers maraging-250 at 8000 kg/m3 for
+    # this vehicle -- denser than the titanium it would be replacing -- because
+    # it ranks on specific strength when the wall is not gauge-limited. Letting
+    # a blanket into the design and then picking a *heavier* alloy defeats the
+    # entire trade, and the design that actually wins here is aluminium.
+    #
+    # _right_size_material made the same discovery about the same helper: the
+    # yield-over-density measure "is the right measure only for a strength-
+    # driven wall", and flying the trial "catches that without anyone having to
+    # reason about it". Same answer here.
+    cands: list[str] = []
+    pick = best_material_for(
+        float(getattr(ev, "skin_temp_k", 0.0) or 0.0), protected=want_tps,
+        gauge_limited=_walls_are_gauge_limited(ev, knobs))
+    if pick is not None:
+        cands.append(pick.material_id)
+    if want_tps:
+        # Under a blanket the airflow no longer constrains the skin, so the
+        # lightest structural alloys become admissible. Ranked by density,
+        # which is what the trade is about.
+        cands.extend(m.material_id for m in sorted(
+            (m for m in SPACE_MATERIALS
+             if m.category in _STRUCTURAL_CATEGORIES and m.youngs_modulus_gpa),
+            key=lambda m: m.density_kg_m3)[:_TPS_TRADE_CANDIDATES])
+    else:
+        # Coming off a blanket the skin has to survive bare, so only alloys
+        # rated for the temperature are admissible.
+        cands.append(knobs.skin_material)
+    cands.append(knobs.skin_material)
+
+    best = None
+    seen: set[str] = set()
+    for mat in cands:
+        if mat in seen:
+            continue
+        seen.add(mat)
+        trial = replace(knobs, use_tps=want_tps, skin_material=mat)
+        if trial == knobs:
+            continue
+        got = evaluate(payload_kg, apogee_km, trial, limits)
+        if got.plan is None or not got.feasible:
+            continue
+        # Right-size the trial's structure before comparing.
+        #
+        # A blanket changes what the skin may be, which changes the density the
+        # structure carries, which changes the coefficient it needs. Judging
+        # the trial at the incumbent's coefficient measures it against a number
+        # chosen for a different vehicle -- and it is why this trade was first
+        # rejected outright: the trial failed mass closure at a coefficient
+        # that was never its own.
+        # Two steps, not four. Each candidate costs a walk and there are
+        # several, so this is where the trade spends its time; the loop-level
+        # right-sizing runs last and finishes the job on whichever candidate
+        # wins.
+        #
+        # Not one step, which was tried. A single step leaves 20% of the
+        # coefficient gap, and the trial is then compared against an incumbent
+        # that has been fully walked -- so it looks heavier than it is. That
+        # cost the 5 kg to 4,000 km vehicle its blanket entirely, rejecting a
+        # trade worth 6 kg, and shaved 52 s off four designs to do it.
+        trimmed = _right_size_structure(payload_kg, apogee_km, trial, got,
+                                        limits, steps=2)
+        if trimmed is not None:
+            trial, got = trimmed
+        if best is None or _charged_mass(got) < _charged_mass(best[1]):
+            best = (trial, got)
+
+    if best is None or _charged_mass(best[1]) >= _charged_mass(ev) - 1e-9:
+        return None
+    return best
+
+
+def _right_size_structure(payload_kg, apogee_km, knobs, ev, limits, *,
+                          steps: int = _STRUCT_WALK_STEPS):
     """The structural coefficient knob only ever moved upward.
 
     Same defect as the skin material, one level down. `raise structural
@@ -739,7 +857,7 @@ def _right_size_structure(payload_kg, apogee_km, knobs, ev, limits):
     # closing and still weighing less.
     best_knobs, best_ev = None, None
     cur_knobs, cur_ev = knobs, ev
-    for _ in range(_STRUCT_WALK_STEPS):
+    for _ in range(max(1, int(steps))):
         a = float(getattr(cur_ev, "struct_coeff_asserted", 0.0) or 0.0)
         q = float(getattr(cur_ev, "struct_coeff_required", 0.0) or 0.0)
         if a <= 0.0 or q <= 0.0 or q >= a * (1.0 - lim["struct_closure_tol"]):
@@ -1113,6 +1231,28 @@ def autodesign(payload_kg: float, apogee_km: float,
                                 "skin_material": knobs.skin_material,
                                 "gross_kg": ev.gross_kg, "stages": ev.stages,
                                 "violations": []})
+            # A blanket is a trade, not only a last resort. Run after the
+            # material step -- it needs the alloy that step settled on to know
+            # what it is trading against.
+            insulated = _trade_thermal_protection(payload_kg, apogee_km,
+                                                  knobs, ev, limits)
+            if insulated is not None:
+                before = _charged_mass(ev)
+                knobs, ev = insulated
+                history.append({
+                    "iteration": i + 1,
+                    "note": ("thermal protection taken: a blanket over a "
+                             "lighter alloy beats the bare heavy one"
+                             if knobs.use_tps else
+                             "thermal protection dropped: the bare skin is "
+                             "lighter than the blanket it was carrying"),
+                    "use_tps": knobs.use_tps,
+                    "skin_material": knobs.skin_material,
+                    "tps_mass_kg": round(
+                        float(getattr(ev, "tps_mass_kg", 0.0) or 0.0), 1),
+                    "gross_kg": ev.gross_kg,
+                    "saved_kg": round(before - _charged_mass(ev), 1),
+                    "stages": ev.stages, "violations": []})
             nosed = _choose_nose_shape(payload_kg, apogee_km, knobs, ev, limits)
             if nosed is not None:
                 before = ev.gross_kg

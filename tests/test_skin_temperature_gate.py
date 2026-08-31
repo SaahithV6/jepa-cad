@@ -49,12 +49,43 @@ def test_a_returned_design_survives_its_own_skin_temperature():
     """
     res = autodesign(PAYLOAD, APOGEE, max_iters=12)
     ev, knobs = res["evaluation"], res["knobs"]
-    if not res["converged"] or getattr(ev, "tps", None):
-        pytest.skip("unconverged, or protected by TPS rather than by the alloy")
+    if not res["converged"]:
+        pytest.skip("this mission no longer converges")
+
     limit = _material(knobs.skin_material).max_service_temp_k
-    assert ev.skin_temp_k <= limit, (
-        f"{knobs.skin_material} is rated to {limit:.0f} K and this design "
-        f"reaches {ev.skin_temp_k:.1f} K")
+    tps = getattr(ev, "tps", None)
+    if not tps:
+        assert ev.skin_temp_k <= limit, (
+            f"{knobs.skin_material} is rated to {limit:.0f} K and this design "
+            f"reaches {ev.skin_temp_k:.1f} K")
+        return
+
+    # The protected branch, which used to skip.
+    #
+    # This skipped whenever a blanket was present, and once thermal protection
+    # became a mass trade rather than a last resort it became the winning
+    # design for this mission -- so the invariant stopped being checked exactly
+    # where it was newest. A test that opts out of the case the code just
+    # started taking is a gap in the coverage wearing the appearance of an
+    # absence of questions.
+    #
+    # A blanket does not excuse the alloy, it replaces the bare-skin
+    # requirement with two others: something must actually have been sized and
+    # weighed, and the surface it is rated for must be at least as hot as the
+    # airflow it faces.
+    assert tps.get("required") is not False, (
+        "a blanket that reports itself unnecessary is not protection")
+    assert float(tps.get("mass_kg") or 0.0) > 0.0, (
+        "thermal protection with no mass is a knob that silently did nothing")
+    assert float(tps.get("thickness_m") or 0.0) > 0.0
+    rated = float(tps.get("rated_temp_k") or 0.0)
+    surface = float(tps.get("surface_temp_k") or 0.0)
+    assert rated >= surface, (
+        f"the blanket is rated to {rated:.0f} K and faces {surface:.0f} K")
+    # ...and it has to be protecting this vehicle, not a remembered one
+    assert surface == pytest.approx(ev.skin_temp_k, rel=0.05), (
+        f"the blanket was sized for {surface:.0f} K but the skin reaches "
+        f"{ev.skin_temp_k:.0f} K")
 
 
 def test_a_hot_vehicle_on_aluminium_raises_a_violation():
