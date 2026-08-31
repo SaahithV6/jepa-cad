@@ -2625,11 +2625,42 @@ def main() -> int:
             # frequency or on control bandwidth couples. Frequency follows
             # axial acceleration rather than gravity, so these are flight
             # numbers and roughly twice what a ground calculation would give.
+            # From planner, not restated here: the thrust a stage produces is
+            # the same fact the engine mass model and the throat sizing use,
+            # and this file has already had to de-duplicate that ladder once.
+            from cadflow.planner import _LIFTOFF_TWR
             from cadflow.slosh import G0 as _G0
             from cadflow.slosh import separation_from, tank_mode
             from cadflow.vehicle import PROPELLANT_BULK_DENSITY
 
-            _accel = 4.5 * _G0
+            # Acceleration is paired with the fill level it happens at.
+            #
+            # This was a hardcoded 4.5 g for every stage and every fill. That
+            # is the liftoff thrust-to-weight, not the acceleration during the
+            # burn: this vehicle's flown peaks are 11.9 and 9.5 g, and slosh
+            # frequency goes as the square root of effective gravity, so the
+            # frequency the separation check rests on came out 1.45 to 1.63
+            # times low.
+            #
+            # Using the peak instead would be the same error mirrored -- it
+            # pairs a burnout acceleration with a full tank. Fill and
+            # acceleration co-vary: a tank is full just after ignition when the
+            # stage is heaviest and slowest, and nearly empty at burnout when
+            # it is lightest and fastest. The same "conditions that never
+            # co-occur" the engine mass model had, where the mass at ignition
+            # was multiplied by the acceleration at burnout.
+            def _accel_at_fill(stage_index: int, fill: float) -> float:
+                """Axial acceleration when this stage's tank is `fill` full."""
+                _st = p.stack[stage_index]
+                _above = sum(s.prop_mass_kg + s.struct_mass_kg
+                             for s in p.stack[stage_index + 1:])
+                _m = (args.payload_kg + _above + _st.struct_mass_kg
+                      + fill * _st.prop_mass_kg)
+                _twr = _LIFTOFF_TWR[min(stage_index, len(_LIFTOFF_TWR) - 1)]
+                _m0 = (args.payload_kg + _above + _st.struct_mass_kg
+                       + _st.prop_mass_kg)
+                _thrust = _m0 * _G0 * _twr
+                return _thrust / max(_m, 1e-9)
             L.append("\n## Propellant slosh\n")
             L.append("| tank | fill | slosh mode | participating mass | "
                      "vs first bending |")
@@ -2641,7 +2672,8 @@ def main() -> int:
                         _m = tank_mode(f"stage {_i+1}", radius_m=flight_r,
                                        propellant_kg=float(_stg.prop_mass_kg),
                                        bulk_density=PROPELLANT_BULK_DENSITY,
-                                       fill_ratio=_fill, axial_accel_m_s2=_accel)
+                                       fill_ratio=_fill,
+                                       axial_accel_m_s2=_accel_at_fill(_i, _fill))
                     except ValueError:
                         continue
                     _sep = separation_from(_m, _modes.first_bending_hz)
@@ -2739,7 +2771,10 @@ def main() -> int:
                     "stage 1", radius_m=flight_r,
                     propellant_kg=float(p.stack[0].prop_mass_kg),
                     bulk_density=PROPELLANT_BULK_DENSITY, fill_ratio=0.5,
-                    axial_accel_m_s2=_accel).frequency_hz
+                    # The acceleration at that fill, not a constant. Half-full
+                    # is mid-burn, and the effective gravity there is what sets
+                    # this frequency -- the same pairing the table above makes.
+                    axial_accel_m_s2=_accel_at_fill(0, 0.5)).frequency_hz
                 _win = bandwidth_window(
                     first_bending_hz=_modes.first_bending_hz,
                     lowest_slosh_hz=_maxq_slosh, rigid_body_hz=_rb)

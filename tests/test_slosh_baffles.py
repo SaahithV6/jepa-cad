@@ -155,3 +155,54 @@ def test_a_small_baffle_moves_the_requirement_below_what_the_vehicle_has():
     assert b.damping_ratio > 50 * BARE_TANK_DAMPING
     assert b.achieved_separation < 1.89
     assert b.mass_kg < 1.0
+
+
+def test_slosh_frequency_rises_as_a_tank_drains():
+    """Fill level and acceleration co-vary, and the packet must pair them.
+
+    The slosh section applied a hardcoded 4.5 g to every stage and every fill
+    level. That is the liftoff thrust-to-weight, not the acceleration during
+    the burn -- flown peaks on these vehicles are 9.5 to 11.9 g -- and slosh
+    frequency goes as the square root of effective gravity, so the frequency
+    the separation check rests on came out 1.45 to 1.63 times low.
+
+    Using the peak instead would be the same error mirrored: it pairs a
+    burnout acceleration with a full tank. A tank is full just after ignition
+    when the stage is heaviest and slowest, and nearly empty at burnout when
+    it is lightest and fastest. Pairing them makes the frequency climb through
+    the burn, where a constant made it flat.
+    """
+    from cadflow.slosh import G0, tank_mode
+
+    common = dict(name="t", radius_m=0.75, propellant_kg=12_000.0,
+                  bulk_density=1030.0)
+    # a stage that is 5x lighter at 20% fill than at 90% accelerates 5x harder
+    full = tank_mode(**common, fill_ratio=0.9, axial_accel_m_s2=4.0 * G0)
+    empty = tank_mode(**common, fill_ratio=0.2, axial_accel_m_s2=12.0 * G0)
+    assert empty.frequency_hz > full.frequency_hz, (
+        "a draining tank accelerates harder and its slosh mode rises with it")
+
+    # holding acceleration constant hides that entirely
+    flat_full = tank_mode(**common, fill_ratio=0.9, axial_accel_m_s2=4.5 * G0)
+    flat_empty = tank_mode(**common, fill_ratio=0.2, axial_accel_m_s2=4.5 * G0)
+    assert abs(flat_empty.frequency_hz - flat_full.frequency_hz) < 0.3, (
+        "with a constant acceleration the profile is nearly flat, which is "
+        "the artifact this pairing removes")
+
+
+def test_the_packet_has_no_constant_slosh_acceleration():
+    """The hardcoded 4.5 g must not come back, in either use.
+
+    It appeared twice -- once in the fill sweep and once for the max-Q mode fed
+    to the bandwidth window -- and replacing only the first left the second
+    raising NameError, which the report swallowed as "assembly flight loads
+    unavailable" and silently dropped three findings.
+    """
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "scripts"
+           / "plan_and_verify.py").read_text()
+    assert "_accel = 4.5 * _G0" not in src
+    assert src.count("_accel_at_fill") >= 3, (
+        "both slosh call sites and the definition should use the paired "
+        "acceleration")
