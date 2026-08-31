@@ -114,7 +114,7 @@ def test_a_ratio_is_only_taken_when_it_is_lighter():
     assert trial.of_ratio != knobs.of_ratio
 
 
-def test_the_density_impulse_hypothesis_is_not_assumed():
+def test_the_density_impulse_hypothesis_is_not_assumed(designs):
     """The Knobs docstring argues peak density impulse should beat peak Isp
     here, because tanks are sized by surface area at minimum gauge rather than
     by pressure. Measured on the 1000 kg vehicle it is wrong -- 2.56 comes out
@@ -123,8 +123,7 @@ def test_the_density_impulse_hypothesis_is_not_assumed():
     Asserted as "the loop does not simply pick 2.56", not as a claim about
     which ratio wins, because that is the vehicle's business and moves.
     """
-    result = autodesign(1000.0, 2000.0, max_iters=8)
-    chosen = result["knobs"].of_ratio
+    chosen = designs[(1000.0, 2000.0)]["knobs"].of_ratio
     if chosen is None:
         pytest.skip("this mission kept the catalogue ratio")
     assert chosen < 2.5, (
@@ -157,7 +156,7 @@ def test_no_converged_design_carries_a_stage_cap(designs):
 
 
 # ------------------------------------------------------------- nose_shape
-def test_the_nose_shape_is_chosen_from_every_measured_candidate():
+def test_the_nose_shape_is_chosen_from_every_measured_candidate(designs):
     """Already a real choice rather than a one-way repair, and it must stay
     one: the chooser starts from the incumbent and ranks on gross mass, so a
     shape only wins by weighing less."""
@@ -165,8 +164,7 @@ def test_the_nose_shape_is_chosen_from_every_measured_candidate():
 
     assert len(CFD_FOREBODY_FACTOR) >= 2, (
         "a chooser with one candidate is not a choice")
-    result = autodesign(1000.0, 2000.0, max_iters=8)
-    assert result["knobs"].nose_shape in CFD_FOREBODY_FACTOR
+    assert designs[(1000.0, 2000.0)]["knobs"].nose_shape in CFD_FOREBODY_FACTOR
 
 
 # --------------------------------------------------------------- coverage
@@ -185,3 +183,54 @@ def test_every_knob_is_named_in_this_audit():
     assert declared <= audited, (
         f"unaudited knob(s): {sorted(declared - audited)}. Check whether any "
         f"step actually assigns them, and add them here either way.")
+
+
+# ------------------------------------------------- right-sizing is a fixed point
+def test_a_returned_design_cannot_be_improved_by_running_the_loop_again(
+        designs):
+    """Right-sizing is a fixed point, not a pass.
+
+    The steps interact: a lighter alloy changes what the structure needs, a
+    blanket changes what the alloy may be, a dropped stage changes both. The
+    loop returned as soon as a design was feasible, so whatever the last step
+    enabled was never collected. Feeding a converged design back in by hand
+    found another 1.7% on the 100 kg vehicle and 0.9% on the 5 kg one; a third
+    pass found nothing, which is what a fixed point looks like.
+
+    This is also why ordering bugs kept surfacing. With a single pass the
+    answer depends on which step runs first, and two orderings tried during
+    this work produced outright regressions -- the structural walk finishing
+    14.6% off its requirement, and the mixture ratio leaving the 100 kg
+    vehicle heavier than no choice at all. Iterating to exhaustion makes the
+    order stop mattering, which is a better guarantee than getting it right
+    once.
+    """
+    # One mission, and the fixture's. Re-running every mission here cost
+    # eleven minutes for a property that a single design demonstrates, and a
+    # slow test gets run less often, which is its own kind of missing check.
+    for payload, apogee in ((100.0, 1000.0),):
+        first = designs[(payload, apogee)]
+        if not first["converged"]:
+            pytest.skip(f"{payload} kg to {apogee} km does not converge")
+        again = autodesign(payload, apogee, knobs=first["knobs"], max_iters=8)
+        assert _charged_mass(again["evaluation"]) >= _charged_mass(
+            first["evaluation"]) - 1e-6, (
+            f"{payload} kg to {apogee} km lost "
+            f"{_charged_mass(first['evaluation']) - _charged_mass(again['evaluation']):.1f} "
+            f"kg to a second pass; the loop returned before its right-sizing "
+            f"stopped paying")
+
+
+def test_the_fixed_point_loop_cannot_cycle(designs):
+    """Every step accepts a change only when charged mass strictly falls.
+
+    That is what makes iterating safe: mass is a decreasing bounded quantity,
+    so the loop must terminate. If a step is ever added that accepts an equal
+    or heavier design, this stops being true and the loop can spin.
+    """
+    result = designs[(5.0, 4000.0)]
+    masses = [h["gross_kg"] for h in result.get("history", [])
+              if h.get("gross_kg") and "right-sized" in str(h.get("note", ""))]
+    assert masses == sorted(masses, reverse=True) or len(masses) < 2, (
+        f"right-sizing steps reported a non-decreasing mass sequence: {masses}")
+    assert result["iterations"] <= 8

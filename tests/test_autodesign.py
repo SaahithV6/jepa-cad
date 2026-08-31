@@ -144,11 +144,23 @@ def test_a_tight_flux_limit_drives_pressure_down():
     assert res["evaluation"].throat_flux_mw_m2 <= 20.0
 
 
-def test_an_already_feasible_design_converges_immediately():
+def test_an_already_feasible_design_needs_no_repair():
+    """Nothing had to be fixed, which is not the same as the loop running once.
+
+    This asserted iterations == 1, conflating "no violation had to be
+    repaired" with "one pass through the loop". Right-sizing is now iterated to
+    a fixed point -- the steps interact, so whatever the last one enables has
+    to be collected -- and a design that needed no repair at all can still take
+    several passes getting lighter. Pinning the iteration count made the test
+    fail for the one reason it was not about.
+    """
     res = autodesign(PAYLOAD, APOGEE, limits=_unconstrained(), max_iters=5)
     assert res["converged"]
-    assert res["iterations"] == 1
     assert res["conflict"] is None
+    # No repair ran: every history entry is a right-sizing step, not a fix.
+    repairs = [h for h in res["history"] if h.get("violations")]
+    assert not repairs, f"an unconstrained design was repaired: {repairs}"
+    assert not res["evaluation"].violations
 
 
 # --- over-constrained problems ---------------------------------------------

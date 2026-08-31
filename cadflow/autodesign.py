@@ -357,6 +357,14 @@ def _plan_at_coeff(apogee_km: float, payload_kg: float, knobs: "Knobs"):
     try:
         _pl.STRUCT_COEFF = float(knobs.struct_coeff)
         _pl.MAX_STAGE_MR = 1.0 / float(knobs.struct_coeff) * 0.62
+        # These clears look redundant -- plan() keys on STRUCT_COEFF and
+        # MAX_STAGE_MR directly, so a plan computed at one coefficient can
+        # never be returned for another -- and removing them is safe on that
+        # argument. It was tried and left in place anyway: two runs put the
+        # loop *slower* without them, and the machine was at load 22 on 24
+        # cores, which is not a condition any timing conclusion survives.
+        # Unproven speedups are not worth the risk of a stale plan if the key
+        # ever stops covering a global this function sets.
         _pl.clear_plan_cache()
         return _pl.plan(apogee_km, payload_kg, propellant=knobs.propellant,
                         chamber_bar=knobs.chamber_bar,
@@ -1282,6 +1290,9 @@ def autodesign(payload_kg: float, apogee_km: float,
         if best is None or (len(ev.violations) < len(best.violations)):
             best = ev
         if ev.feasible:
+            # Mass before this round of right-sizing, so the loop can tell
+            # whether the pass changed anything.
+            _mass_before_trim = _charged_mass(ev)
             # Feasible is not the same as right-sized. The material knob only
             # ever moved upward, so a design that cooled as it grew keeps the
             # alloy its hottest iterate needed. Try the one this vehicle's
@@ -1435,6 +1446,28 @@ def autodesign(payload_kg: float, apogee_km: float,
                                 "gross_kg": ev.gross_kg,
                                 "saved_kg": round(before - ev.gross_kg, 1),
                                 "stages": ev.stages, "violations": []})
+
+            # Right-sizing is a fixed point, not a pass.
+            #
+            # These steps interact: a lighter alloy changes what the structure
+            # needs, a blanket changes what the alloy may be, a dropped stage
+            # changes both. The loop returned after one pass, so whatever the
+            # last step enabled was never collected -- feeding a converged
+            # design back in by hand found another 1.7% on the 100 kg vehicle
+            # and 0.9% on the 5 kg one, and a third pass found nothing, which
+            # is what a fixed point looks like.
+            #
+            # Ordering bugs kept surfacing for the same reason. With one pass
+            # the answer depends on which step runs first, and two orderings
+            # tried here produced outright regressions. Iterating to
+            # exhaustion makes the order stop mattering.
+            #
+            # Terminates because every step above accepts a change only when
+            # it strictly reduces charged mass, so this cannot cycle; max_iters
+            # bounds it regardless.
+            if (_charged_mass(ev) < _mass_before_trim - 1e-9
+                    and i + 1 < max_iters):
+                continue
 
             # `conflict` is present on every return path. It used to appear
             # only when the loop gave up, so a caller had to know which branch
