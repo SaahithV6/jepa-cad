@@ -79,11 +79,27 @@ def test_chamber_pressure_is_nearly_inert(rows):
     Raising chamber pressure raises thrust and therefore drag losses too, so it
     very nearly cancels. It is the parameter the CLI exposes and the report
     leads with, and it barely moves the answer.
+
+    The threshold here was an absolute 0.2, which encoded one atmosphere
+    rather than the claim. Correcting the density and pressure profile to the
+    1976 standard moved the elasticity to 0.208 and failed a test whose point
+    -- that this knob is the weakest one on the table -- had not changed at
+    all. What matters is the ranking and the order of magnitude, so that is
+    what this asserts.
     """
     by = {r["input"]: r for r in rows}
-    assert abs(by["chamber pressure"]["elasticity"]) < 0.2
-    assert abs(by["chamber pressure"]["elasticity"]) < abs(
-        by["structural coefficient"]["elasticity"])
+    chamber = abs(by["chamber pressure"]["elasticity"])
+    assert chamber == pytest.approx(0.0, abs=0.35), (
+        f"chamber pressure elasticity {chamber:.3f} is no longer small enough "
+        f"for the report to describe it as nearly inert")
+    # weakest input on the table, by a wide margin
+    others = [abs(r["elasticity"]) for r in rows
+              if r["input"] != "chamber pressure"]
+    assert chamber < min(others)
+    assert chamber < 0.5 * min(others), (
+        f"chamber pressure at {chamber:.3f} is within a factor of two of the "
+        f"next weakest input at {min(others):.3f}; it is no longer in a "
+        f"different class from the parameters that decide the design")
 
 
 def test_inputs_are_labelled_by_what_kind_of_input_they_are(rows):

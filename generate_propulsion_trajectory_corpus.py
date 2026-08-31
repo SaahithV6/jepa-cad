@@ -220,8 +220,54 @@ def nozzle_performance(
 
 
 # -------------------------------------------------------------- atmosphere
+#: US Standard Atmosphere 1976, as (base geopotential altitude m, base
+#: temperature K, lapse rate K/m). Base pressures are derived rather than
+#: tabulated, so the layers cannot disagree with each other.
+_USSA_LAYERS = (
+    (0.0, 288.15, -0.0065),
+    (11_000.0, 216.65, 0.0),
+    (20_000.0, 216.65, 0.001),
+    (32_000.0, 228.65, 0.0028),
+    (47_000.0, 270.65, 0.0),
+    (51_000.0, 270.65, -0.0028),
+    (71_000.0, 214.65, -0.002),
+    (84_852.0, 186.946, 0.0),
+)
+
+#: The standard's own effective Earth radius for geopotential altitude. Not
+#: R_EARTH: that one is the mean radius the trajectory integrator uses for
+#: gravity, and the two are different numbers for different purposes.
+_USSA_R = 6_356_766.0
+
+
+def _ussa_base_pressures() -> tuple[float, ...]:
+    """Integrate the barometric equation once through the layer stack.
+
+    Tabulating these would restate what the lapse rates already determine, and
+    this file has been bitten twice by one fact living in two places.
+    """
+    out = [P0]
+    for (hb, tb, lapse), (h_next, _, _) in zip(_USSA_LAYERS,
+                                               _USSA_LAYERS[1:]):
+        if lapse == 0.0:
+            out.append(out[-1] * math.exp(-G0 * (h_next - hb)
+                                          / (R_AIR * tb)))
+        else:
+            t_next = tb + lapse * (h_next - hb)
+            out.append(out[-1] * (tb / t_next) ** (G0 / (R_AIR * lapse)))
+    return tuple(out)
+
+
+_USSA_P_BASE = _ussa_base_pressures()
+
+
+def _geopotential_m(h: float) -> float:
+    """Geometric to geopotential altitude, which is what the layers index."""
+    return _USSA_R * h / (_USSA_R + h)
+
+
 def ambient_temperature_k(h: float) -> float:
-    """Ambient static temperature, K. Crude but monotone.
+    """Ambient static temperature, K, from the US Standard Atmosphere.
 
     Exposed on its own because ``atmosphere`` returns the speed of sound as its
     third value, not the temperature, and a caller that wants one has no way to
@@ -233,20 +279,62 @@ def ambient_temperature_k(h: float) -> float:
     Both values are a few hundred in SI units, which is what let that survive:
     nothing looked obviously wrong at any point.
     """
-    return max(180.0, 288.15 - 0.0065 * min(max(0.0, h), 11_000.0))
+    return _ussa_state(max(0.0, h))[0]
+
+
+def _ussa_state(h: float) -> tuple[float, float]:
+    """(temperature K, pressure Pa) at geometric altitude ``h``."""
+    hg = _geopotential_m(h)
+    if hg >= _USSA_LAYERS[-1][0]:
+        # Above 86 km the standard leaves hydrostatic equilibrium and needs a
+        # diffusion model. Nothing here flies aerodynamically that high -- at
+        # 86 km the density is 7e-6 of sea level -- so an isothermal tail on
+        # the last layer keeps the function finite and monotone rather than
+        # pretending to a fidelity it does not have.
+        hb, tb, _ = _USSA_LAYERS[-1]
+        return tb, _USSA_P_BASE[-1] * math.exp(-G0 * (hg - hb)
+                                               / (R_AIR * tb))
+    idx = 0
+    for i, (hb, _, _) in enumerate(_USSA_LAYERS):
+        if hg >= hb:
+            idx = i
+    hb, tb, lapse = _USSA_LAYERS[idx]
+    pb = _USSA_P_BASE[idx]
+    if lapse == 0.0:
+        return tb, pb * math.exp(-G0 * (hg - hb) / (R_AIR * tb))
+    t = tb + lapse * (hg - hb)
+    return t, pb * (tb / t) ** (G0 / (R_AIR * lapse))
 
 
 def atmosphere(h: float) -> tuple[float, float, float]:
-    """Exponential atmosphere: (density, pressure, speed of sound).
+    """US Standard Atmosphere 1976: (density, pressure, speed of sound).
 
     The third value is the speed of sound in m/s. It is not the temperature --
-    see ``ambient_temperature_k``, which this uses.
+    see ``ambient_temperature_k``, which shares this function's layer table.
+
+    This was an exponential atmosphere carrying one scale height for both
+    density and pressure::
+
+        rho = RHO0 * exp(-h / H_SCALE)
+        p   = P0   * exp(-h / H_SCALE)
+
+    which fixes p/rho at P0/RHO0 = R*288.15 everywhere -- an isothermal 288 K
+    atmosphere -- while ambient_temperature_k returned 216.65 K above the
+    tropopause. The two disagreed by exactly 288.15/216.65 = 1.330, so the
+    model violated the ideal gas law by 33% through the whole stratosphere.
+    Against the 1976 tables density ran -9% to +95% and pressure to +148%.
+
+    Found by testing whether max-Q is really the worst point for fin flutter.
+    Vf goes as a/sqrt(p), and with a = sqrt(gamma R T) and p = rho R T the
+    temperature cancels, leaving Vf proportional to 1/sqrt(rho) and the flutter
+    margin proportional to 1/sqrt(2q) -- so max-Q is exactly the critical
+    point. Vf*sqrt(rho) should then be constant, and it was not: it drifted 15%
+    through the troposphere and locked at a different value above it. The
+    algebra was right and the atmosphere was wrong.
     """
     h = max(0.0, h)
-    rho = RHO0 * math.exp(-h / H_SCALE)
-    p = P0 * math.exp(-h / H_SCALE)
-    a = math.sqrt(GAMMA_SOUND * R_AIR * ambient_temperature_k(h))
-    return rho, p, a
+    t, p = _ussa_state(h)
+    return p / (R_AIR * t), p, math.sqrt(GAMMA_SOUND * R_AIR * t)
 
 
 # -------------------------------------------------------------- trajectory

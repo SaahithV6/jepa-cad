@@ -70,12 +70,82 @@ def test_sea_level_values_are_the_standard_ones():
     assert rho == pytest.approx(1.225, rel=0.02)
 
 
-def test_temperature_falls_with_altitude_then_holds():
-    """The profile is a troposphere lapse to a floor, and monotone throughout."""
-    temps = [ambient_temperature_k(h) for h in (0.0, 5_000.0, 11_000.0)]
-    assert temps == sorted(temps, reverse=True)
-    assert ambient_temperature_k(20_000.0) == ambient_temperature_k(40_000.0)
-    assert ambient_temperature_k(50_000.0) >= 180.0
+def test_the_temperature_profile_is_the_atmosphere_earth_has():
+    """Lapse, isothermal tropopause, then the stratospheric rise.
+
+    This asserted the profile was monotone and constant above 11 km forever,
+    which was true of the crude model it was written against and is not true
+    of the atmosphere. Ozone absorption warms the stratosphere back to 270.65
+    K by 47 km -- a 54 K rise over the tropopause -- so a test demanding
+    216.65 K at 40 km was pinning a model limitation as if it were physics.
+
+    Monotonicity is a real property of the troposphere and is kept for it.
+    """
+    troposphere = [ambient_temperature_k(h)
+                   for h in (0.0, 2_000.0, 5_000.0, 8_000.0, 11_000.0)]
+    assert troposphere == sorted(troposphere, reverse=True)
+    assert troposphere[0] == pytest.approx(288.15)
+    assert troposphere[-1] == pytest.approx(216.65, abs=0.2)
+
+    # isothermal from the tropopause to 20 km
+    assert ambient_temperature_k(15_000.0) == pytest.approx(216.65, abs=0.2)
+    assert ambient_temperature_k(20_000.0) == pytest.approx(216.65, abs=0.2)
+
+    # then the ozone-driven rise, which the old profile denied existed
+    assert ambient_temperature_k(32_000.0) > ambient_temperature_k(20_000.0)
+    assert ambient_temperature_k(47_000.0) == pytest.approx(270.65, abs=1.0)
+    assert ambient_temperature_k(40_000.0) == pytest.approx(250.35, abs=1.0)
+
+    # and the mesosphere cools again
+    assert ambient_temperature_k(71_000.0) < ambient_temperature_k(51_000.0)
+
+
+def test_the_gas_law_holds_at_every_altitude():
+    """The defect that the whole standard atmosphere was written to fix.
+
+    The old model was rho = RHO0*exp(-h/H) and p = P0*exp(-h/H) on one scale
+    height, which fixes p/rho at R*288.15 everywhere while the temperature
+    profile returned 216.65 K above the tropopause. The two disagreed by
+    exactly 288.15/216.65 = 1.330, so the model violated the ideal gas law by
+    33% through the entire stratosphere -- density off by up to +95% and
+    pressure by +148% against the 1976 tables.
+
+    Nothing checked that the three values it returns describe the same air.
+    """
+    for h in range(0, 80_001, 1_000):
+        rho, p, a = atmosphere(float(h))
+        t = ambient_temperature_k(float(h))
+        assert p / (rho * R_AIR * t) == pytest.approx(1.0, rel=1e-9), (
+            f"at {h/1000:.0f} km the density, pressure and temperature are "
+            f"not the same air")
+        # the speed of sound must come from that same temperature
+        assert a == pytest.approx(math.sqrt(1.4 * R_AIR * t), rel=1e-9)
+
+
+def test_density_and_pressure_match_the_1976_tables():
+    """A self-consistent atmosphere can still be the wrong one.
+
+    The gas law above is satisfied by any isothermal atmosphere at any
+    temperature, so it cannot tell whether this is Earth's. These are the
+    published values at altitudes the vehicles actually fly through.
+    """
+    # altitude m: (density kg/m^3, pressure Pa)
+    table = {0: (1.2250, 101325.0), 5_000: (0.73643, 54048.0),
+             11_000: (0.36392, 22632.0), 20_000: (0.08891, 5474.9),
+             30_000: (0.01841, 1197.0)}
+    for h, (rho_ref, p_ref) in table.items():
+        rho, p, _ = atmosphere(float(h))
+        assert rho == pytest.approx(rho_ref, rel=0.01), f"density at {h} m"
+        assert p == pytest.approx(p_ref, rel=0.01), f"pressure at {h} m"
+
+
+def test_density_and_pressure_fall_monotonically():
+    """Whatever the temperature does, these only ever decrease."""
+    rhos = [atmosphere(float(h))[0] for h in range(0, 80_001, 2_000)]
+    ps = [atmosphere(float(h))[1] for h in range(0, 80_001, 2_000)]
+    assert rhos == sorted(rhos, reverse=True)
+    assert ps == sorted(ps, reverse=True)
+    assert all(x > 0.0 for x in rhos + ps), "no layer may reach zero or below"
 
 
 def test_the_skin_temperature_model_is_given_kelvin():
