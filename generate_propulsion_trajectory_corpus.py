@@ -121,9 +121,44 @@ def exit_mach_from_area_ratio(eps: float, gamma: float) -> float:
     return 0.5 * (lo + hi)
 
 
+@lru_cache(maxsize=64)
+def _gamma_constants(gamma: float) -> tuple[float, ...]:
+    """Everything in the nozzle relations that depends only on gamma.
+
+    The three functions below were each recomputing these from scratch on
+    every call, and the trajectory integrator calls them once per step of
+    every flight the propellant search flies -- about three million times per
+    design. Between them that is a dozen pow() evaluations per step for
+    quantities that change only when the propellant does.
+
+    Cached rather than passed around: gamma comes from the chamber equilibrium
+    and takes a handful of distinct values across a whole design, so the cache
+    hits essentially always, and the call sites stay readable.
+
+    The arithmetic is unchanged -- the same expressions, evaluated once -- so
+    results are bit-identical.
+    """
+    gp1 = gamma + 1.0
+    gm1 = gamma - 1.0
+    return (
+        gp1,
+        gm1,
+        2.0 / gp1,                                    # area-ratio inner factor
+        gp1 / (2.0 * gm1),                            # area-ratio exponent
+        0.5 * gm1,                                    # isentropic inner factor
+        -gamma / gm1,                                 # isentropic pe/pc exponent
+        -gm1 / gamma,                                 # separation pressure exponent
+        2.0 / gm1,                                    # separation mach factor
+        math.sqrt(gamma) * (2.0 / gp1) ** (gp1 / (2.0 * gm1)),   # Vandenkerckhove
+        (2.0 * gamma * gamma / gm1) * (2.0 / gp1) ** (gp1 / gm1),  # cf momentum
+        gm1 / gamma,                                  # cf momentum exponent
+    )
+
+
 def area_ratio_from_mach(m: float, gamma: float) -> float:
-    t = (2.0 / (gamma + 1.0)) * (1.0 + 0.5 * (gamma - 1.0) * m * m)
-    return (1.0 / m) * t ** ((gamma + 1.0) / (2.0 * (gamma - 1.0)))
+    _, _, inner, expo, half_gm1, *_ = _gamma_constants(gamma)
+    t = inner * (1.0 + half_gm1 * m * m)
+    return (1.0 / m) * t ** expo
 
 
 def separation_limited_ratio(chamber_pressure: float, ambient: float, gamma: float) -> float:
@@ -149,7 +184,8 @@ def separation_limited_ratio(chamber_pressure: float, ambient: float, gamma: flo
     pr = p_sep / chamber_pressure
     if pr <= 1e-300:
         return float("inf")
-    m_sep = math.sqrt(max(0.0, (2.0 / (gamma - 1.0)) * (pr ** (-(gamma - 1.0) / gamma) - 1.0)))
+    _c = _gamma_constants(gamma)
+    m_sep = math.sqrt(max(0.0, _c[7] * (pr ** _c[6] - 1.0)))
     if m_sep <= 1.0:
         return 1.0
     return area_ratio_from_mach(m_sep, gamma)
@@ -175,25 +211,20 @@ def nozzle_performance(
     separated = expansion_ratio > eps_max
     eps_eff = min(expansion_ratio, eps_max)
 
+    (gp1, gm1, _, _, half_gm1, pe_expo, _, _,
+     vandenkerckhove, cf_pref, cf_expo) = _gamma_constants(gamma)
+
     mach_e = exit_mach_from_area_ratio(eps_eff, gamma)
     # isentropic static/stagnation pressure ratio at the exit
-    pe_pc = (1.0 + 0.5 * (gamma - 1.0) * mach_e * mach_e) ** (-gamma / (gamma - 1.0))
+    pe_pc = (1.0 + half_gm1 * mach_e * mach_e) ** pe_expo
     p_exit = pe_pc * chamber_pressure
     expansion_ratio = eps_eff
-
-    gp1 = gamma + 1.0
-    gm1 = gamma - 1.0
-    vandenkerckhove = math.sqrt(gamma) * (2.0 / gp1) ** (gp1 / (2.0 * gm1))
 
     # characteristic velocity
     c_star = math.sqrt(r_specific * chamber_temp) / vandenkerckhove
 
     # momentum term of the thrust coefficient
-    cf_mom = math.sqrt(
-        (2.0 * gamma * gamma / gm1)
-        * (2.0 / gp1) ** (gp1 / gm1)
-        * max(0.0, 1.0 - pe_pc ** (gm1 / gamma))
-    )
+    cf_mom = math.sqrt(cf_pref * max(0.0, 1.0 - pe_pc ** cf_expo))
     # pressure term, the part that makes Isp altitude-dependent
     cf = cf_mom + (p_exit - ambient_pressure) / chamber_pressure * expansion_ratio
 
