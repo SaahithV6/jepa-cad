@@ -122,3 +122,87 @@ def catalog_as_dicts() -> list[dict[str, Any]]:
 
 def iter_materials() -> Iterable[SpaceMaterial]:
     return iter(SPACE_MATERIALS)
+
+
+# ------------------------------------------------- stiffness against temperature
+#: Young's modulus retained at temperature, as (K, E/E_room) by alloy family.
+#:
+#: The catalogue carries one modulus per material and a max service temperature,
+#: which together say whether a part survives but not how stiff it is when it
+#: does. Every stiffness-driven check in this program -- buckling, modal
+#: frequency, flutter -- reads the room-temperature number, and the vehicles
+#: here run their skins to 1000 K.
+#:
+#: Handbook values (MIL-HDBK-5 / MMPDS for the alloys, vendor data for the
+#: superalloys), linearly interpolated. They are family curves, not per-alloy
+#: ones: within a family the retention curves lie within a few percent of each
+#: other, and claiming per-alloy fidelity would be inventing precision the
+#: sources do not support. Approximate stiffness at the right temperature beats
+#: exact stiffness at the wrong one.
+MODULUS_RETENTION: dict[str, tuple[tuple[float, float], ...]] = {
+    "aluminum": ((294.0, 1.00), (373.0, 0.96), (473.0, 0.90), (573.0, 0.81),
+                 (673.0, 0.69), (773.0, 0.50)),
+    "titanium": ((294.0, 1.00), (400.0, 0.94), (500.0, 0.89), (600.0, 0.84),
+                 (700.0, 0.78), (800.0, 0.72), (900.0, 0.65)),
+    "steel": ((294.0, 1.00), (400.0, 0.96), (600.0, 0.87), (800.0, 0.77),
+              (1000.0, 0.65), (1100.0, 0.58)),
+    "superalloy": ((294.0, 1.00), (600.0, 0.91), (800.0, 0.85), (1000.0, 0.77),
+                   (1200.0, 0.66), (1400.0, 0.50)),
+    "copper": ((294.0, 1.00), (400.0, 0.95), (600.0, 0.85), (800.0, 0.72),
+               (1000.0, 0.55)),
+}
+
+#: Families with no curve fall back to this one.
+#:
+#: Steel is the shallowest metallic curve in the table, so an unknown material
+#: is given the most optimistic metallic retention rather than a guess that
+#: might understate stiffness. The caller is told which family answered, so an
+#: unrecognised one is visible rather than silently defaulted.
+_FALLBACK_FAMILY = "steel"
+
+
+def retention_curve_limit_k(category: str) -> float:
+    """Hottest temperature the family's curve carries data for.
+
+    Past this the retention is held flat at its last value rather than
+    extrapolated, which keeps the modulus positive but stops describing the
+    alloy: aluminium at 850 K is near melting and has almost no stiffness,
+    while the curve still reports half. A caller quoting a stiffness knockdown
+    above this should say it is resting on a held value.
+    """
+    family = category if category in MODULUS_RETENTION else _FALLBACK_FAMILY
+    return MODULUS_RETENTION[family][-1][0]
+
+
+def modulus_retention(category: str, temp_k: float) -> tuple[float, str]:
+    """Fraction of room-temperature Young's modulus retained at ``temp_k``.
+
+    Returns ``(fraction, family_used)``. The second value is the family whose
+    curve answered, which differs from ``category`` when the fallback applied
+    -- a caller reporting a stiffness knockdown should be able to say whose
+    data it rests on.
+
+    Below the first knot the fraction is 1.0 rather than extrapolated: these
+    alloys stiffen slightly when cold, and claiming that as margin would be
+    reading a conservatism as a gain.
+    """
+    family = category if category in MODULUS_RETENTION else _FALLBACK_FAMILY
+    curve = MODULUS_RETENTION[family]
+    if temp_k <= curve[0][0]:
+        return 1.0, family
+    if temp_k >= curve[-1][0]:
+        # Past the last knot the alloy has no useful stiffness left and is well
+        # beyond any service temperature in this catalogue. Held flat rather
+        # than extrapolated to zero, which would produce a negative modulus.
+        return curve[-1][1], family
+    for (t0, r0), (t1, r1) in zip(curve, curve[1:]):
+        if t0 <= temp_k <= t1:
+            return r0 + (r1 - r0) * (temp_k - t0) / (t1 - t0), family
+    return curve[-1][1], family  # unreachable; keeps the return total
+
+
+def modulus_at_temperature_gpa(material: SpaceMaterial,
+                               temp_k: float) -> tuple[float, str]:
+    """This material's Young's modulus at ``temp_k``, GPa, and the family used."""
+    fraction, family = modulus_retention(material.category, temp_k)
+    return material.youngs_modulus_gpa * fraction, family

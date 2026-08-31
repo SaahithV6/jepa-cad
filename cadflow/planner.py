@@ -217,7 +217,8 @@ def fly_plan(total_prop: float, fractions: list[float], payload: float,
              nose_shape: str = NOSE_SHAPE,
              nose_fineness: float = NOSE_FINENESS,
              of_ratio: float | None = None,
-             twr_by_stage: list[float] | None = None):
+             twr_by_stage: list[float] | None = None,
+             history: bool = False):
     stages, gross, split = build_stack_n(total_prop, fractions, payload, pc, prop,
                                          of_ratio, twr_by_stage)
     dia = max(0.10, (gross / 1000.0) ** (1.0 / 3.0) * 0.55)
@@ -228,7 +229,8 @@ def fly_plan(total_prop: float, fractions: list[float], payload: float,
                         # diameters long, which is what sets its skin Reynolds
                         ref_length_m=max(1.0, 10.0 * dia),
                         dt=0.2,
-                        pitchover_angle=math.radians(pitchover_deg))
+                        pitchover_angle=math.radians(pitchover_deg),
+                        history=history)
     return r["apogee_m"] / 1000.0, gross, stages, split, r
 
 

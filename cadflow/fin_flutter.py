@@ -227,3 +227,68 @@ def check(*, span_m: float, root_chord_m: float, tip_chord_m: float,
         aspect_ratio=ar, thickness_ratio=tc,
         taper_ratio=float(tip_chord_m) / max(1e-9, float(root_chord_m)),
         shear_modulus_pa=g, altitude_m=float(altitude_m), note=note)
+
+
+@dataclass(frozen=True)
+class CriticalPoint:
+    """Where on the ascent the flutter margin is actually smallest."""
+
+    altitude_m: float
+    q_pa: float
+    skin_temp_k: float
+    retention: float
+    #: Airspeed and ambient pressure there, so the caller can size the fin at
+    #: this point instead of merely reporting that it is worse than max-Q.
+    velocity_ms: float
+    pressure_pa: float
+    ambient_temp_k: float
+    #: Margin relative to the max-Q point, so 1.0 means max-Q is the worst.
+    relative_margin: float
+
+
+def critical_point(history: list[dict], *, category: str,
+                   until_s: float | None = None) -> tuple[CriticalPoint,
+                                                          CriticalPoint] | None:
+    """Find the worst flutter point on a flown trajectory, and the max-Q one.
+
+    Returns ``(worst, at_max_q)``, or None if the history carries no step with
+    both dynamic pressure and a skin temperature.
+
+    The check evaluates flutter at max-Q, and that is provably right when the
+    shear modulus is constant: Vf goes as a/sqrt(p), and with a = sqrt(gamma R
+    T) and p = rho R T the temperature cancels, leaving the margin proportional
+    to 1/sqrt(2q). The fin does not stay at room temperature, and peak heating
+    happens tens of kilometres above max-Q, so the real margin goes as
+    sqrt(G(T)/2q) and the two terms move in opposite directions.
+
+    This measures which wins instead of arguing about it. ``until_s`` should be
+    the first separation time: the fins leave with stage 1, so points after it
+    describe a vehicle that has no fins.
+    """
+    from cadflow.space_materials import modulus_retention
+
+    steps = [s for s in history
+             if s.get("q_pa", 0.0) > 1.0 and s.get("skin_temp_k")
+             and (until_s is None or s.get("t_s", 0.0) <= until_s)]
+    if not steps:
+        return None
+
+    def score(step: dict) -> tuple[float, float]:
+        ret, _ = modulus_retention(category, float(step["skin_temp_k"]))
+        return math.sqrt(ret / step["q_pa"]), ret
+
+    at_q = max(steps, key=lambda s: s["q_pa"])
+    q_margin, q_ret = score(at_q)
+    worst = min(steps, key=lambda s: score(s)[0])
+    w_margin, w_ret = score(worst)
+
+    def point(step: dict, margin: float, ret: float) -> CriticalPoint:
+        return CriticalPoint(
+            altitude_m=float(step["altitude_m"]), q_pa=float(step["q_pa"]),
+            skin_temp_k=float(step["skin_temp_k"]), retention=ret,
+            velocity_ms=float(step["velocity_ms"]),
+            pressure_pa=float(step["pressure_pa"]),
+            ambient_temp_k=float(step["ambient_temp_k"]),
+            relative_margin=margin / q_margin if q_margin > 0 else 1.0)
+
+    return point(worst, w_margin, w_ret), point(at_q, q_margin, q_ret)

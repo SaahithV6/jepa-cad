@@ -4131,6 +4131,83 @@ def main() -> int:
         # youngs_modulus_gpa and no Poisson ratio at all, so asking it for one
         # raises instead of quietly substituting a default.
         _fl_g = shear_modulus_pa(float(skin_e_pa), float(skin_nu))
+        # Stiffness at the temperature the fin is, not the one it was catalogued
+        # at.
+        #
+        # Flutter speed goes as sqrt(G), and this used the room-temperature
+        # modulus while the fin sits at 476 to 596 K at max-Q across these
+        # missions -- so the boundary was overstated by about 7% on the 1000 kg
+        # vehicle, in the unsafe direction, for a failure mode with no graceful
+        # degradation.
+        #
+        # Sweeping the flown trajectory settles the companion question. The
+        # margin goes as sqrt(G/2q); with G constant the temperature cancels
+        # out of Vf exactly and the critical point is precisely max-Q. Thermal
+        # softening moves it to 10.9 km against max-Q at 9.8 km, where the
+        # margin is 0.8% lower -- so max-Q remains the right place to evaluate,
+        # which is now measured rather than assumed.
+        _fl_skin = p.trajectory.get("max_q_skin_temp_k")
+        _fl_retention, _fl_family = 1.0, None
+        if _fl_skin:
+            from cadflow.space_materials import (
+                MATERIALS_BY_ID as _MBI, modulus_retention)
+
+            _fl_mat = _MBI.get(str(skin_material))
+            _fl_cat = _fl_mat.category if _fl_mat is not None else ""
+            _fl_retention, _fl_family = modulus_retention(
+                _fl_cat, float(_fl_skin))
+            _fl_g *= _fl_retention
+
+        # Re-fly the vehicle keeping the whole profile, to find where the
+        # margin is really smallest rather than quoting a figure measured on a
+        # different vehicle. One extra integration; the search has already run
+        # thousands.
+        _fl_sweep = None
+        try:
+            from cadflow.fin_flutter import critical_point as _fl_crit
+            from cadflow.multistage import integrate_stack as _fl_fly
+            from cadflow.planner import (
+                NOSE_FINENESS as _NF, NOSE_SHAPE as _NS,
+                drag_coefficient as _fl_cd)
+
+            _fl_dia = max(0.10, (p.gross_kg / 1000.0) ** (1.0 / 3.0) * 0.55)
+            _fl_r = _fl_fly(
+                p.stack, args.payload_kg, cd=_fl_cd(_NS, _NF),
+                ref_area_m2=math.pi * (_fl_dia / 2) ** 2,
+                ref_length_m=max(1.0, 10.0 * _fl_dia), dt=0.2,
+                pitchover_angle=math.radians(3.0), history=True)
+            # The fins leave with stage 1, so a point after separation
+            # describes a vehicle that has none.
+            _fl_seps = _fl_r.get("separations") or []
+            _fl_sweep = _fl_crit(
+                _fl_r.get("history") or [],
+                category=(_fl_mat.category if _fl_skin and _fl_mat is not None
+                          else ""),
+                until_s=_fl_seps[0] if _fl_seps else None)
+        except Exception as _fl_exc:  # noqa: BLE001
+            L.append(f"\n(flutter trajectory sweep unavailable: "
+                     f"{type(_fl_exc).__name__}: {_fl_exc})\n")
+        # Size the fin where the margin is smallest, which is not always max-Q.
+        #
+        # With a constant shear modulus it always is -- the temperature cancels
+        # out of Vf and the margin reduces to 1/sqrt(2q). The fin does not hold
+        # a constant modulus. On an aluminium fin it softens faster than the
+        # dynamic pressure falls, and the true minimum sits at 14.5 km with
+        # 11.4% less margin than max-Q. Reporting the max-Q number and noting
+        # it was optimistic would be publishing a requirement known to be
+        # wrong, for a failure mode that gives no warning.
+        _fl_at = "max-Q"
+        if _fl_sweep is not None and _fl_sweep[0].relative_margin < 0.98:
+            _fl_worst_pt = _fl_sweep[0]
+            _fl_v = _fl_worst_pt.velocity_ms
+            _fl_p = _fl_worst_pt.pressure_pa
+            _fl_t = _fl_worst_pt.ambient_temp_k
+            _fl_alt = _fl_worst_pt.altitude_m
+            _fl_skin = _fl_worst_pt.skin_temp_k
+            # _fl_g still carries the max-Q knockdown; rescale to this point.
+            _fl_g *= _fl_worst_pt.retention / max(_fl_retention, 1e-9)
+            _fl_retention = _fl_worst_pt.retention
+            _fl_at = "the flutter-critical point"
         if _fl_v > 0 and fins.get("span_m", 0.0) > 0:
             _fl_t_min = minimum_thickness_m(
                 span_m=fins["span_m"], root_chord_m=fins["root_chord_m"],
@@ -4140,7 +4217,7 @@ def main() -> int:
             _fl_tc = _fl_t_min / max(1e-9, fins["root_chord_m"])
             L.append("\n## Fin flutter\n")
             L.append(
-                f"At max-Q the vehicle is doing **{_fl_v:.0f} m/s** at "
+                f"At {_fl_at} the vehicle is doing **{_fl_v:.0f} m/s** at "
                 f"{_fl_alt/1000:.1f} km, where ambient is {_fl_p/1000:.1f} kPa. "
                 f"For the {fins['span_m']*1000:.0f} mm span by "
                 f"{fins['root_chord_m']*1000:.0f} mm root chord fin that static "
@@ -4148,6 +4225,66 @@ def main() -> int:
                 f"of at least **{_fl_t_min*1000:.1f} mm** "
                 f"({_fl_tc:.3f} of root chord) in {skin_material} to clear "
                 f"flutter by {_FL_MARGIN:.2f}.\n")
+            if _fl_skin:
+                L.append(
+                    f"The fin is at **{_fl_skin:.0f} K** there, not room "
+                    f"temperature, so this uses {100*_fl_retention:.0f}% of "
+                    f"the catalogue modulus "
+                    f"({_fl_family} family retention curve). Flutter speed "
+                    f"goes as sqrt(G), so ignoring that overstates the "
+                    f"boundary by {100*(_fl_retention**-0.5 - 1):.0f}% in the "
+                    f"unsafe direction. Peak skin temperature is "
+                    f"{float(p.trajectory.get('max_skin_temp_k') or 0):.0f} K "
+                    f"at "
+                    f"{float(p.trajectory.get('max_skin_temp_altitude_m') or 0)/1000:.1f}"
+                    f" km, well above max-Q.\n")
+                try:
+                    from cadflow.space_materials import (
+                        retention_curve_limit_k as _fl_lim)
+
+                    _fl_limit = _fl_lim(_fl_cat)
+                    if float(_fl_skin) > _fl_limit:
+                        L.append(
+                            f"That is above {_fl_limit:.0f} K, where the "
+                            f"{_fl_family} retention curve runs out of data, "
+                            f"so the modulus is held at its last value rather "
+                            f"than extrapolated. The real stiffness there is "
+                            f"lower and this requirement is correspondingly "
+                            f"optimistic -- but a fin this hot has already "
+                            f"failed its service temperature check, which is "
+                            f"the finding to act on.\n")
+                except Exception:  # noqa: BLE001
+                    pass
+                if _fl_sweep is not None:
+                    _fl_worst, _fl_atq = _fl_sweep
+                    if _fl_worst.relative_margin >= 0.98:
+                        L.append(
+                            f"Sweeping the flown trajectory confirms max-Q is "
+                            f"where to evaluate it. The margin goes as "
+                            f"sqrt(G/2q), and the softening fin and the "
+                            f"falling dynamic pressure pull against each "
+                            f"other; the true minimum sits at "
+                            f"{_fl_worst.altitude_m/1000:.1f} km, "
+                            f"{100*(1-_fl_worst.relative_margin):.1f}% below "
+                            f"the max-Q value at "
+                            f"{_fl_atq.altitude_m/1000:.1f} km. Measured over "
+                            f"the ascent while the fins are still attached, "
+                            f"not assumed.\n")
+                    else:
+                        L.append(
+                            f"**The critical point is not max-Q.** The margin "
+                            f"goes as sqrt(G/2q), and here the fin softens "
+                            f"faster than the dynamic pressure falls: the "
+                            f"minimum sits at "
+                            f"{_fl_worst.altitude_m/1000:.1f} km with "
+                            f"{100*(1-_fl_worst.relative_margin):.1f}% less "
+                            f"margin than at max-Q "
+                            f"({_fl_atq.altitude_m/1000:.1f} km, "
+                            f"{_fl_atq.q_pa/1000:.0f} kPa, fin at "
+                            f"{_fl_atq.skin_temp_k:.0f} K). The thickness "
+                            f"requirement above is sized at that point rather "
+                            f"than at max-Q, which is why it is higher than a "
+                            f"max-Q calculation would give.\n")
             L.append(
                 f"Span and chord come from static margin; thickness is 2% of "
                 f"span with a 3 mm floor, which is what build_assembly draws "

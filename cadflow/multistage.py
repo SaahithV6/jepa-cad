@@ -64,8 +64,23 @@ def integrate_stack(
     dt: float = 0.2,
     t_max: float = 4000.0,
     coast_between_stages_s: float = 2.0,
+    history: bool = False,
 ) -> dict:
-    """Fly a stack. Spent structure is jettisoned at each separation."""
+    """Fly a stack. Spent structure is jettisoned at each separation.
+
+    ``history`` records the flight condition at every step under the
+    ``"history"`` key. Off by default: the propellant search integrates
+    thousands of trajectories and none of them needs it.
+
+    Every quantity this returns is a peak -- max q, max Mach, peak skin
+    temperature -- so a question about a *profile* had nowhere to look. Fin
+    flutter is the case that needed it: the margin goes as sqrt(G / 2q), and
+    with G taken at room temperature the critical point is exactly max-Q. The
+    fin does not stay at room temperature, and peak heating happens 20 km
+    higher than max-Q, so deciding whether max-Q is still the worst point
+    means comparing two points on a trajectory rather than reading one number
+    off it.
+    """
     # Mass above stage i is payload plus every stage on top of it.
     above = [payload_kg]
     for s in reversed(stages[:-1] if len(stages) > 1 else []):
@@ -119,11 +134,18 @@ def integrate_stack(
     # holds. max_skin_temp_K was a conditioning slot with nothing behind it.
     max_skin_temp = 0.0
     skin_temp_alt = 0.0
+    # None rather than 0.0: below 50 m/s or in vacuum the skin model does not
+    # apply, and a zero would read as a cryogenic fin rather than no answer.
+    max_q_skin_temp = None
     sep_times: list[float] = []
     coasting_until = -1.0
     pitched = False
+    _hist: list[dict] = []
 
     while t < t_max:
+        # Reset per step: carrying the previous step's value forward would
+        # report a hot fin coasting through vacuum.
+        _skin_now = None
         rho, p_amb, _ = atmosphere(h)
         g = G0 * (R_EARTH / (R_EARTH + max(h, 0.0))) ** 2
 
@@ -164,7 +186,8 @@ def integrate_stack(
         # same reason; max_q did not, and nothing downstream could ask where it
         # happened.
         _q = 0.5 * rho * v_safe * v_safe
-        if _q > max_q:
+        _is_new_max_q = _q > max_q
+        if _is_new_max_q:
             max_q, max_q_alt, max_q_v = _q, h, v_safe
 
         _, _, _a_snd = atmosphere(h)
@@ -191,6 +214,30 @@ def integrate_stack(
             skin = _skin_temperature(t_amb, rho, v, ref_length_m)["skin_temp_k"]
             if skin > max_skin_temp:
                 max_skin_temp, skin_temp_alt = skin, h
+            _skin_now = skin
+            if _is_new_max_q:
+                # The fin temperature where the flutter check evaluates.
+                #
+                # max_skin_temp is the peak, and it happens ~20 km above
+                # max-Q: 1010 K at 28.5 km against 596 K at 9.8 km on the
+                # 1000 kg vehicle. A flutter check handed the peak would be
+                # judging the wrong point, and one handed nothing used the
+                # room-temperature modulus for a fin already 300 K above it.
+                max_q_skin_temp = skin
+
+        if history:
+            # Recorded after the skin block so _skin_now reflects this step.
+            # It stays None below 50 m/s or in vacuum, where the model does not
+            # apply -- writing the ambient temperature there would look like a
+            # cold fin rather than an absent answer.
+            _hist.append({
+                "t_s": t, "altitude_m": h, "velocity_ms": v_safe,
+                "density_kg_m3": rho, "pressure_pa": p_amb,
+                "mach": (v_safe / _a_snd) if _a_snd > 0.0 else 0.0,
+                "q_pa": _q, "skin_temp_k": _skin_now,
+                "ambient_temp_k": ambient_temperature_k(h),
+                "mass_kg": m, "stage_index": idx,
+            })
 
         if not pitched and t >= pitchover_time:
             fpa = math.pi / 2.0 - pitchover_angle
@@ -294,4 +341,6 @@ def integrate_stack(
         "liftoff_thrust_n": liftoff_thrust,
         "max_skin_temp_k": max_skin_temp,
         "max_skin_temp_altitude_m": skin_temp_alt,
+        "max_q_skin_temp_k": max_q_skin_temp,
+        "history": _hist,
     }
