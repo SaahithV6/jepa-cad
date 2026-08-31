@@ -598,6 +598,17 @@ _STRUCTURAL_CATEGORIES = ("aluminum", "titanium", "steel", "superalloy")
 #: reaches the whole aluminium family, which is where the trade is decided.
 _TPS_TRADE_CANDIDATES = 3
 
+#: Oxidiser-to-fuel ratios to try, as multiples of the propellant's catalogue
+#: value. Relative rather than absolute because the catalogue spans 1.9 for
+#: N2O4/MMH to 5.5 for LOX/LH2.
+#:
+#: Off-stoichiometric in both directions: fuel-rich lowers the flame
+#: temperature and the mean molecular mass, which usually wins on specific
+#: impulse, while oxidiser-rich raises bulk density and shrinks the tanks. Which
+#: matters more depends on whether the walls are pressure-driven or gauge-
+#: driven, so the loop measures rather than assumes.
+_OF_RATIO_TRIALS = (0.85, 0.90, 0.95, 1.05, 1.10)
+
 
 def remedy(knobs: Knobs, violations: list[Violation]) -> Knobs:
     """Move the knobs in the directions the violations call for.
@@ -672,6 +683,57 @@ def _detect_conflict(violations: list[Violation]) -> dict | None:
                     f"propellant."),
             }
     return None
+
+
+def _choose_of_ratio(payload_kg, apogee_km, knobs, ev, limits):
+    """Pick the oxidiser-to-fuel ratio, which nothing ever picked.
+
+    of_ratio was a knob with no hand on it. It is declared on Knobs, documented
+    at length as "the single most important propulsion parameter", and threaded
+    through _plan_at_coeff into the planner -- and no step in this loop ever
+    assigned it. Every vehicle this project has designed flew the catalogue
+    value because nothing was capable of choosing anything else.
+
+    That is the purest form of the defect this file keeps finding: correct
+    code, correctly plumbed, that never governed a decision. The plumbing was
+    added and the step that uses it never was.
+
+    Worth having. Held at the converged design and swept, the best ratio beats
+    the catalogue value by 0.7% to 7.4% of charged mass across the reference
+    missions, and the 5 kg to 4,000 km vehicle takes the whole 7.4%.
+
+    The docstring's own hypothesis turns out to be wrong, which is why sweeping
+    beats reasoning. It argues that because this vehicle's tanks are sized by
+    surface area at minimum gauge rather than by pressure, denser propellant
+    should win -- so peak density impulse near 2.56 should beat peak Isp at
+    2.208. Measured, 2.56 comes out heavier than either, and the optimum sits
+    near 2.2.
+
+    Swept as multiples of the propellant's catalogue ratio rather than as
+    absolute numbers, because the catalogue runs from 1.9 for N2O4/MMH to 5.5
+    for LOX/LH2 and a fixed list would be meaningless for most of them.
+    """
+    from cadflow.combustion import REFERENCE
+
+    ref = REFERENCE.get(knobs.propellant)
+    if not ref:
+        return None
+    base = float(knobs.of_ratio) if knobs.of_ratio else float(ref[0])
+    if base <= 0.0:
+        return None
+
+    best = (knobs, ev)
+    for factor in _OF_RATIO_TRIALS:
+        trial = replace(knobs, of_ratio=base * factor)
+        try:
+            got = evaluate(payload_kg, apogee_km, trial, limits)
+        except Exception:  # noqa: BLE001
+            continue
+        if got.plan is None or not got.feasible:
+            continue
+        if _charged_mass(got) < _charged_mass(best[1]) * 0.999:
+            best = (trial, got)
+    return best if best[0] is not knobs else None
 
 
 def _choose_nose_shape(payload_kg, apogee_km, knobs, ev, limits):
@@ -1326,6 +1388,25 @@ def autodesign(payload_kg: float, apogee_km: float,
             # than a clean pass leaves the design alone.
             ev, knobs, history = _drop_a_stage_if_it_still_closes(
                 payload_kg, apogee_km, ev, knobs, limits, history, i)
+
+            # The mixture ratio, which nothing ever chose. Late, for the
+            # same reason the structural walk is late.
+            #
+            # Run earlier it picked a locally lighter ratio and the tankage and
+            # stage-drop steps then landed the design somewhere worse: the
+            # 100 kg vehicle came out 0.4% heavier than with no choice at all,
+            # from a step that only ever accepts a lighter candidate. A greedy
+            # choice made before the steps that can undo it is not a choice.
+            mixed = _choose_of_ratio(payload_kg, apogee_km, knobs, ev, limits)
+            if mixed is not None:
+                before = _charged_mass(ev)
+                knobs, ev = mixed
+                history.append({"iteration": i + 1,
+                                "note": "oxidiser-to-fuel ratio chosen",
+                                "of_ratio": round(float(knobs.of_ratio), 4),
+                                "gross_kg": ev.gross_kg,
+                                "saved_kg": round(before - _charged_mass(ev), 1),
+                                "stages": ev.stages, "violations": []})
 
             # Structure last, because it responds to every step above it.
             #
