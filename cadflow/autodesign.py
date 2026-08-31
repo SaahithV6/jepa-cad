@@ -577,6 +577,15 @@ _TARGET_MARGIN = 0.95
 #: exponent below one keeps a mis-estimated relationship from overshooting.
 _DAMPING = 0.8
 
+#: How many damped steps the structural right-sizing may take in one call.
+#:
+#: autodesign returns on the first feasible design, so the walk cannot be
+#: spread across design cycles the way the violation repairs are. Four steps at
+#: 0.8 damping leaves 0.16% of the original gap, which is far inside the 2%
+#: closure tolerance; the walk stops early anyway once the coefficient is
+#: tight, infeasible, or no longer paying.
+_STRUCT_WALK_STEPS = 4
+
 
 def remedy(knobs: Knobs, violations: list[Violation]) -> Knobs:
     """Move the knobs in the directions the violations call for.
@@ -681,6 +690,78 @@ def _choose_nose_shape(payload_kg, apogee_km, knobs, ev, limits):
         if got.gross_kg < best[1].gross_kg * 0.999:
             best = (trial, got)
     return best if best[0] is not knobs else None
+
+
+def _right_size_structure(payload_kg, apogee_km, knobs, ev, limits):
+    """The structural coefficient knob only ever moved upward.
+
+    Same defect as the skin material, one level down. `raise structural
+    coefficient` steps the asserted coefficient toward what the loads demand,
+    and it only fires on a violation -- which only fires when required exceeds
+    asserted. Nothing ever walked it back, so a design that grew a heavy
+    structure early and then lightened it (a cooler skin, a better alloy, a
+    dropped stage) kept the coefficient its heaviest iterate needed.
+
+    It is not a small penalty. The 1000 kg vehicle converged asserted at 0.178
+    while needing 0.155, and re-planning at what it needs takes it from 21,466
+    to 17,781 kg -- 17% of the vehicle. The 5 kg to 4,000 km design is asserted
+    at 0.273 against a required 0.178 and is 52% heavier than it has to be.
+
+    The step is the same damped walk the raise repair uses, and that formula
+    was already symmetric: asserted + DAMPING*(required - asserted) moves down
+    just as readily as up. Only the gate in front of it was one-way. Stepping
+    part of the way and re-measuring matters, because the fixed point moves --
+    a lighter structure changes the loads that set the requirement, and the
+    50 kg vehicle does not close if the full drop is taken in one jump.
+
+    Kept only if the trial still flies and actually weighs less, so a step that
+    walks the design out of closure is discarded rather than reported.
+    """
+    asserted = float(getattr(ev, "struct_coeff_asserted", 0.0) or 0.0)
+    required = float(getattr(ev, "struct_coeff_required", 0.0) or 0.0)
+    if asserted <= 0.0 or required <= 0.0:
+        return None
+    lim = dict(DEFAULT_LIMITS)
+    if limits:
+        lim.update(limits)
+    # Already tight enough. The same tolerance the closure violation uses, so
+    # the two cannot disagree about what "sized for its loads" means.
+    if required >= asserted * (1.0 - lim["struct_closure_tol"]):
+        return None
+
+    # Walk the fixed point here rather than one step per design cycle.
+    #
+    # autodesign returns as soon as a design is feasible, so a single damped
+    # step is all the outer loop would ever take and 20% of the gap would
+    # survive by construction. The requirement moves as the structure
+    # lightens, so each step has to re-measure: this is the same walk
+    # plan_solved does, bounded, and every step is gated on the vehicle still
+    # closing and still weighing less.
+    best_knobs, best_ev = None, None
+    cur_knobs, cur_ev = knobs, ev
+    for _ in range(_STRUCT_WALK_STEPS):
+        a = float(getattr(cur_ev, "struct_coeff_asserted", 0.0) or 0.0)
+        q = float(getattr(cur_ev, "struct_coeff_required", 0.0) or 0.0)
+        if a <= 0.0 or q <= 0.0 or q >= a * (1.0 - lim["struct_closure_tol"]):
+            break
+        target = a + _DAMPING * (q - a)
+        if target <= 0.0 or abs(target - a) < 1e-6:
+            break
+        trial = replace(cur_knobs, struct_coeff=target)
+        got = evaluate(payload_kg, apogee_km, trial, limits)
+        # A step that walks the design out of closure is discarded, and the
+        # walk stops rather than trying a smaller one -- the 50 kg vehicle
+        # does not close if the whole drop is taken at once, which is the
+        # reason for damping in the first place.
+        if not got.feasible:
+            break
+        if _charged_mass(got) >= _charged_mass(cur_ev) - 1e-9:
+            break
+        best_knobs, best_ev = trial, got
+        cur_knobs, cur_ev = trial, got
+    if best_ev is None:
+        return None
+    return (best_knobs, best_ev)
 
 
 def _right_size_material(payload_kg, apogee_km, knobs, ev, limits):
@@ -1105,6 +1186,34 @@ def autodesign(payload_kg: float, apogee_km: float,
             # than a clean pass leaves the design alone.
             ev, knobs, history = _drop_a_stage_if_it_still_closes(
                 payload_kg, apogee_km, ev, knobs, limits, history, i)
+
+            # Structure last, because it responds to every step above it.
+            #
+            # The coefficient knob only ever moved upward: `raise structural
+            # coefficient` fires on a violation, and violations only fire when
+            # the requirement exceeds what the vehicle was sized at. A design
+            # that grew a heavy structure early and then lightened it -- a
+            # cooler skin, a better alloy, a dropped stage -- kept the number
+            # its heaviest iterate needed.
+            #
+            # Ordering matters and cost a measurable amount to get wrong. Run
+            # before the nose, tankage and stage-drop steps, it right-sized a
+            # design those steps then changed underneath it, and the 5 kg
+            # vehicle finished 14.6% off its own requirement. Run last, it
+            # answers the architecture that was actually chosen.
+            restructured = _right_size_structure(payload_kg, apogee_km, knobs,
+                                                 ev, limits)
+            if restructured is not None:
+                before = ev.gross_kg
+                knobs, ev = restructured
+                history.append({"iteration": i + 1,
+                                "note": "structural coefficient right-sized",
+                                "struct_coeff": knobs.struct_coeff,
+                                "struct_coeff_required":
+                                    ev.struct_coeff_required,
+                                "gross_kg": ev.gross_kg,
+                                "saved_kg": round(before - ev.gross_kg, 1),
+                                "stages": ev.stages, "violations": []})
 
             # `conflict` is present on every return path. It used to appear
             # only when the loop gave up, so a caller had to know which branch
