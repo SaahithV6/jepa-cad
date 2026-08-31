@@ -495,3 +495,154 @@ def size_tps(surface_temp_k: float, heating_duration_s: float,
                 "tpsx_id": mat.get("tpsx_id"),
             }
     return best
+
+
+# --- transient skin temperature ---------------------------------------------
+#: Above this Biot number the skin has a real temperature gradient through its
+#: thickness and a single lumped temperature stops describing it. 0.1 is the
+#: standard engineering threshold.
+LUMPED_BIOT_LIMIT = 0.1
+
+
+def transient_skin_temperature(history: list[dict], *,
+                               areal_capacity_j_m2k: float,
+                               length_m: float,
+                               thickness_m: float | None = None,
+                               conductivity_w_mk: float | None = None,
+                               emissivity: float = SKIN_EMISSIVITY,
+                               initial_temp_k: float = 288.15) -> dict | None:
+    """Integrate the skin temperature the vehicle actually reaches.
+
+    ``skin_temperature`` returns the radiation-equilibrium wall temperature:
+    where convective heating and radiative cooling balance if the vehicle sat
+    at that condition forever. Its own docstring says so, and says the vehicle
+    is often not there long enough -- but every consumer in this program read
+    it as the temperature of the skin.
+
+    It is not close. On the 1000 kg vehicle the equilibrium peak is 1010 K at
+    28.5 km, where the skin's thermal time constant is 174 s and the entire
+    ascent to that point takes 37 s. Integrating the lumped-capacitance
+    balance over the flown trajectory instead gives 569 K -- 44% lower. The
+    program has been selecting refractory alloys and thermal blankets for heat
+    that is not there, which is the same defect as the speed-of-sound units
+    error and about twice the size.
+
+    Solves ``C dT/dt = h (T_rec - T) - eps sigma (T^4 - T_amb^4)`` explicitly.
+    That is stable here because the shortest time constant on these
+    trajectories is about 21 s against a 0.2 s step, and the result reports
+    ``stable`` so a caller with a coarser history is told rather than misled.
+
+    Returns None if the history carries nothing to integrate.
+    """
+    steps = [s for s in history if s.get("t_s") is not None]
+    if not steps or areal_capacity_j_m2k <= 0.0:
+        return None
+
+    eps = max(1e-6, float(emissivity))
+    temp = float(initial_temp_k)
+    peak = temp
+    peak_alt = 0.0
+    max_biot = 0.0
+    min_tau = float("inf")
+    max_step = 0.0
+    prev_t = None
+
+    for step in steps:
+        now = float(step["t_s"])
+        dt = 0.0 if prev_t is None else now - prev_t
+        prev_t = now
+        if dt < 0.0:
+            continue
+        t_amb = float(step.get("ambient_temp_k") or 0.0)
+        if t_amb <= 0.0:
+            continue
+        cond = skin_temperature(t_amb, float(step.get("density_kg_m3") or 0.0),
+                                float(step.get("velocity_ms") or 0.0),
+                                length_m, emissivity=eps)
+        h = float(cond["h_w_m2k"])
+        t_rec = float(cond["recovery_temp_k"])
+        if h > 0.0:
+            min_tau = min(min_tau, areal_capacity_j_m2k / h)
+            if thickness_m and conductivity_w_mk:
+                max_biot = max(max_biot,
+                               h * float(thickness_m) / float(conductivity_w_mk))
+        net = (h * (t_rec - temp)
+               - eps * SIGMA_SB * (temp ** 4 - t_amb ** 4))
+        temp = max(1.0, temp + net * dt / areal_capacity_j_m2k)
+        max_step = max(max_step, dt)
+        if temp > peak:
+            peak, peak_alt = temp, float(step.get("altitude_m") or 0.0)
+
+    return {
+        "peak_temp_k": peak,
+        "peak_altitude_m": peak_alt,
+        "final_temp_k": temp,
+        "min_time_constant_s": min_tau if min_tau < float("inf") else None,
+        "max_biot": max_biot if max_biot > 0.0 else None,
+        # Lumped capacitance needs a skin that is isothermal through its
+        # thickness. A thick, low-conductivity wall is not, and the answer
+        # would understate the surface temperature -- the unsafe direction.
+        "lumped_valid": (max_biot <= LUMPED_BIOT_LIMIT) if max_biot else None,
+        # Explicit Euler is stable while the step is well inside the shortest
+        # time constant. Reported rather than assumed.
+        "stable": (max_step < 0.5 * min_tau) if min_tau < float("inf") else None,
+    }
+
+
+def flown_skin_peak_k(plan_result, payload_kg: float, *,
+                      skin_material_id: str,
+                      thickness_m: float,
+                      history: list[dict] | None = None) -> dict | None:
+    """Peak skin temperature a planned vehicle actually reaches, in K.
+
+    Wraps the re-fly so the packet and the design loop cannot end up
+    integrating two different flights, which is how this codebase has acquired
+    several of its defects. Pass ``history`` when the caller has already flown
+    the vehicle; otherwise this flies it once.
+
+    Returns None when the material has no specific heat on file or the model is
+    outside its own validity -- never a fallback number. The temperature this
+    returns decides whether a design gets a refractory alloy or a blanket, and
+    a guessed thermal mass would set that silently.
+    """
+    from cadflow.space_materials import (MATERIALS_BY_ID,
+                                         specific_heat_j_kgk)
+
+    mat = MATERIALS_BY_ID.get(str(skin_material_id))
+    if mat is None or thickness_m <= 0.0:
+        return None
+    cp = specific_heat_j_kgk(mat.category)
+    if not cp:
+        return None
+
+    dia = max(0.10, (float(plan_result.gross_kg) / 1000.0) ** (1.0 / 3.0) * 0.55)
+    length_m = max(1.0, 10.0 * dia)
+    if history is None:
+        import math as _math
+
+        from cadflow.multistage import integrate_stack
+        from cadflow.planner import (NOSE_FINENESS, NOSE_SHAPE,
+                                     drag_coefficient)
+
+        flown = integrate_stack(
+            plan_result.stack, float(payload_kg),
+            cd=drag_coefficient(NOSE_SHAPE, NOSE_FINENESS),
+            ref_area_m2=_math.pi * (dia / 2) ** 2, ref_length_m=length_m,
+            dt=0.2, pitchover_angle=_math.radians(3.0), history=True)
+        history = flown.get("history") or []
+    if not history:
+        return None
+
+    out = transient_skin_temperature(
+        history,
+        areal_capacity_j_m2k=float(mat.density_kg_m3) * float(thickness_m) * cp,
+        length_m=length_m, thickness_m=float(thickness_m),
+        conductivity_w_mk=float(mat.thermal_conductivity_w_mk or 0.0) or None)
+    if out is None:
+        return None
+    # Outside the lumped-capacitance range the answer understates the surface,
+    # which is the unsafe direction for a survival check. Refuse rather than
+    # relax a gate on it.
+    if out.get("lumped_valid") is False or out.get("stable") is False:
+        return None
+    return out

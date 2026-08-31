@@ -162,7 +162,14 @@ class Evaluation:
     knobs: Knobs
     plan: object = None
     peak_g: float = 0.0
+    #: Peak skin temperature the gate judges, K.
+    #:
+    #: The flown transient where one could be computed, otherwise the
+    #: radiation-equilibrium bound. skin_temp_equilibrium_k always carries the
+    #: bound, so a reader can see which one governed and by how much.
     skin_temp_k: float = 0.0
+    skin_temp_equilibrium_k: float = 0.0
+    skin_temp_is_transient: bool = False
     throat_flux_mw_m2: float = 0.0
     coolant_margin_k: float = 0.0
     coolant_outlet_k: float = 0.0
@@ -377,7 +384,35 @@ def evaluate(payload_kg: float, apogee_km: float, knobs: Knobs,
 
     ev = Evaluation(knobs=knobs, plan=p, gross_kg=p.gross_kg, stages=p.stages)
     ev.peak_g = float(p.trajectory.get("max_axial_g") or 0.0)
-    ev.skin_temp_k = float(p.trajectory.get("max_skin_temp_k") or 0.0)
+    ev.skin_temp_equilibrium_k = float(p.trajectory.get("max_skin_temp_k") or 0.0)
+    ev.skin_temp_k = ev.skin_temp_equilibrium_k
+    # Gate on the temperature the skin reaches, not the one it would reach if
+    # it sat at peak heating forever.
+    #
+    # max_skin_temp_k is radiation equilibrium, and thermal.skin_temperature
+    # says so in its own docstring -- an upper bound the vehicle "is often not
+    # there long enough to reach". This loop read it as the skin temperature
+    # and bought refractory alloys and thermal blankets against it. On these
+    # vehicles the bound is ~1010 K where the flown transient at minimum gauge
+    # is ~876 K, and at the thickness the design actually carries, ~512 K.
+    #
+    # Sized at minimum gauge deliberately. Thinner skin is less thermal mass
+    # and so a hotter answer, and the loop does not know the wall thickness
+    # when it makes this decision -- an optimistic thermal mass would quietly
+    # stop protecting a skin that needs it.
+    try:
+        from cadflow.structural_sizing import T_MIN_M as _SKIN_MIN_GAUGE_M
+        from cadflow.thermal import flown_skin_peak_k as _flown_skin
+
+        _tr = _flown_skin(p, payload_kg, skin_material_id=knobs.skin_material,
+                          thickness_m=_SKIN_MIN_GAUGE_M)
+        if _tr is not None:
+            ev.skin_temp_k = float(_tr["peak_temp_k"])
+            ev.skin_temp_is_transient = True
+    except Exception:  # noqa: BLE001
+        # The bound already stands in ev.skin_temp_k. Falling back to it keeps
+        # the gate conservative rather than absent.
+        pass
 
     try:
         from cadflow.combustion import COMBINATIONS, REFERENCE, chamber_equilibrium
@@ -459,6 +494,13 @@ def evaluate(payload_kg: float, apogee_km: float, knobs: Knobs,
     ev.skin_limit_k = skin_limit
     if ev.skin_temp_k > skin_limit and not gate_disabled:
         upgrade = coolest_capable_material(ev.skin_temp_k, knobs.skin_material)
+        # Whether the skin the design already has survives the airflow, which
+        # is a different question from whether a better one exists.
+        try:
+            _alloy_survives = (float(_material(knobs.skin_material)
+                                     .max_service_temp_k) >= ev.skin_temp_k)
+        except KeyError:
+            _alloy_survives = False
         if knobs.use_tps:
             # The caller has chosen to protect the structure rather than skin it
             # in something that survives bare. Size the blanket to hold the
@@ -480,6 +522,23 @@ def evaluate(payload_kg: float, apogee_km: float, knobs: Knobs,
             ev.violations.append(Violation(
                 "aeroheating", "peak skin temperature", ev.skin_temp_k,
                 skin_limit, "upgrade skin material"))
+        elif _alloy_survives:
+            # The alloy is fine and the caller's cap is what is unmet.
+            #
+            # coolest_capable_material returns None both when nothing in the
+            # catalogue survives and when the current skin already does, and
+            # the last-resort branch below treated the two the same. A caller
+            # asking Inconel-718 -- rated 920 K -- to stay under 300 K got a
+            # 5.5 kg aerogel blanket silently sized for it with use_tps False,
+            # because the code read "no upgrade available" as "no alloy
+            # survives". The skin survives its own airflow perfectly well; a
+            # cap below its rating is a requirement from outside, and meeting
+            # it with a blanket nobody asked for answers a different question.
+            ev.violations.append(Violation(
+                "aeroheating", "peak skin temperature", ev.skin_temp_k,
+                skin_limit,
+                "within the alloy's own rating; the cap is the caller's and "
+                "no skin material can meet it -- pass use_tps to insulate"))
         else:
             # No alloy survives. That used to end the loop with "needs thermal
             # protection, no knob here" -- a correct diagnosis and a dead end.

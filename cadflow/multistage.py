@@ -137,6 +137,8 @@ def integrate_stack(
     # None rather than 0.0: below 50 m/s or in vacuum the skin model does not
     # apply, and a zero would read as a cryogenic fin rather than no answer.
     max_q_skin_temp = None
+    max_axial_skin_temp = None
+    max_axial_alt = 0.0
     sep_times: list[float] = []
     coasting_until = -1.0
     pitched = False
@@ -225,20 +227,6 @@ def integrate_stack(
                 # room-temperature modulus for a fin already 300 K above it.
                 max_q_skin_temp = skin
 
-        if history:
-            # Recorded after the skin block so _skin_now reflects this step.
-            # It stays None below 50 m/s or in vacuum, where the model does not
-            # apply -- writing the ambient temperature there would look like a
-            # cold fin rather than an absent answer.
-            _hist.append({
-                "t_s": t, "altitude_m": h, "velocity_ms": v_safe,
-                "density_kg_m3": rho, "pressure_pa": p_amb,
-                "mach": (v_safe / _a_snd) if _a_snd > 0.0 else 0.0,
-                "q_pa": _q, "skin_temp_k": _skin_now,
-                "ambient_temp_k": ambient_temperature_k(h),
-                "mass_kg": m, "stage_index": idx,
-            })
-
         if not pitched and t >= pitchover_time:
             fpa = math.pi / 2.0 - pitchover_angle
             pitched = True
@@ -250,7 +238,30 @@ def integrate_stack(
         if thrust > 0.0 and liftoff_thrust == 0.0:
             liftoff_thrust = thrust
         axial_g = (thrust - drag) / m / G0
-        max_axial = max(max_axial, axial_g)
+        if axial_g > max_axial:
+            max_axial = axial_g
+            # Skin temperature where the compressive load peaks.
+            #
+            # Buckling allowable goes as E, and peak axial g happens at
+            # burnout -- high, fast and hot, not at liftoff. Sizing the skin
+            # against its room-temperature modulus there is the same defect
+            # the flutter check had, in a check that decides wall thickness.
+            max_axial_skin_temp = _skin_now
+            max_axial_alt = h
+        if history:
+            # Appended after axial_g so the row carries this step's load.
+            # skin_temp_k stays None below 50 m/s or in vacuum, where the model
+            # does not apply -- writing the ambient temperature there would
+            # read as a cold skin rather than an absent answer.
+            _hist.append({
+                "t_s": t, "altitude_m": h, "velocity_ms": v_safe,
+                "density_kg_m3": rho, "pressure_pa": p_amb,
+                "mach": (v_safe / _a_snd) if _a_snd > 0.0 else 0.0,
+                "q_pa": _q, "skin_temp_k": _skin_now,
+                "ambient_temp_k": ambient_temperature_k(h),
+                "mass_kg": m, "stage_index": idx, "axial_g": axial_g,
+            })
+
         if burning and idx < len(max_axial_by_stage):
             max_axial_by_stage[idx] = max(max_axial_by_stage[idx], axial_g)
             # First step this stage burns on is its ignition condition.
@@ -342,5 +353,7 @@ def integrate_stack(
         "max_skin_temp_k": max_skin_temp,
         "max_skin_temp_altitude_m": skin_temp_alt,
         "max_q_skin_temp_k": max_q_skin_temp,
+        "max_axial_skin_temp_k": max_axial_skin_temp,
+        "max_axial_altitude_m": max_axial_alt,
         "history": _hist,
     }

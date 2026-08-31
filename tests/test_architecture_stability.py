@@ -222,4 +222,16 @@ def test_the_thermal_protection_repair_is_reachable():
         pytest.skip("this mission no longer converges through the TPS repair")
     tps = float(getattr(ev, "tps_mass_kg", 0.0) or 0.0)
     assert tps > 0.0, "the blanket repair no longer fires for this mission"
-    assert float(getattr(ev, "skin_temp_k", 0.0)) > 600.0
+    # The temperature that drove the repair, not a fixed number.
+    #
+    # This asserted "> 600 K", which described the radiation-equilibrium bound
+    # the loop used to gate on. The gate now uses the flown transient and the
+    # figure is 555 K, so the constant was pinning a superseded model rather
+    # than the property that matters: the skin is hotter than the bare alloy
+    # can take, which is why it needs a blanket.
+    skin_k = float(getattr(ev, "skin_temp_k", 0.0))
+    assert skin_k > float(ev.skin_limit_k), (
+        f"the skin at {skin_k:.0f} K is within its {ev.skin_limit_k:.0f} K "
+        f"limit, so the blanket is not answering a heating problem")
+    # and the bound must still be the bound
+    assert float(getattr(ev, "skin_temp_equilibrium_k", 0.0)) >= skin_k

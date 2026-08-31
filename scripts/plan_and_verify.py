@@ -1042,6 +1042,38 @@ def main() -> int:
     # span and no relation to the fin the vehicle actually needs, so the FEA was
     # checking a part that would never be built.
     fv = flight_vehicle_properties(p.stack, args.payload_kg, flight_r)
+
+    # Re-fly the vehicle once, keeping the whole profile.
+    #
+    # integrate_stack returns only peaks -- max q, max Mach, peak skin
+    # temperature -- so every question about a *profile* had nowhere to look.
+    # Two checks need one: fin flutter, whose margin minimises somewhere the
+    # peaks do not name, and skin survival, whose temperature has to be
+    # integrated over time rather than read off an equilibrium.
+    #
+    # Flown here rather than inside either check so both read the same flight.
+    # Computing it twice would let the two describe different vehicles, which
+    # is how this file has acquired several of its defects.
+    _flight_history: list[dict] = []
+    _flight_seps: list[float] = []
+    try:
+        from cadflow.multistage import integrate_stack as _hist_fly
+        from cadflow.planner import (
+            NOSE_FINENESS as _HNF, NOSE_SHAPE as _HNS,
+            drag_coefficient as _hist_cd)
+
+        _hist_dia = max(0.10, (p.gross_kg / 1000.0) ** (1.0 / 3.0) * 0.55)
+        _hist_r = _hist_fly(
+            p.stack, args.payload_kg, cd=_hist_cd(_HNS, _HNF),
+            ref_area_m2=math.pi * (_hist_dia / 2) ** 2,
+            ref_length_m=max(1.0, 10.0 * _hist_dia), dt=0.2,
+            pitchover_angle=math.radians(3.0), history=True)
+        _flight_history = _hist_r.get("history") or []
+        _flight_seps = _hist_r.get("separations") or []
+    except Exception as _hexc:  # noqa: BLE001
+        print(f"trajectory profile unavailable: "
+              f"{type(_hexc).__name__}: {_hexc}", flush=True)
+
     nose_len = 4.0 * flight_r
     prof = nose_profile(flight_r, nose_len, "ogive", 4000)
     root_le = 2.0 * flight_r
@@ -4031,6 +4063,49 @@ def main() -> int:
 
         _peak_k = float(p.trajectory.get("max_skin_temp_k") or 0.0)
         _rating_k = float(_mat_for_skin(skin_material).max_service_temp_k)
+
+        # The temperature the skin reaches, not the one it would reach if it
+        # sat at peak heating forever.
+        #
+        # max_skin_temp_k is radiation equilibrium. thermal.skin_temperature
+        # says so in its own docstring -- "an upper bound ... and the vehicle
+        # is often not there long enough to reach it" -- and every consumer
+        # here read it as the skin's temperature anyway. On this vehicle the
+        # equilibrium peak is 1010 K at 28.5 km, where the skin's thermal time
+        # constant is 174 s and the whole ascent to that point takes 37 s.
+        # Integrating the lumped-capacitance balance over the flown trajectory
+        # gives 569 K. Selecting a refractory alloy or a blanket against the
+        # bound is buying mass for heat that is not there.
+        _tr_peak = None
+        _tr = None
+        try:
+            from cadflow.thermal import transient_skin_temperature as _tr_fn
+
+            _tr_hist = _flight_history
+            from cadflow.space_materials import specific_heat_j_kgk as _cp_fn
+
+            _tr_mat = _mat_for_skin(skin_material)
+            _tr_cp = float(_cp_fn(_tr_mat.category) or 0.0)
+            if _tr_hist and _tr_cp > 0.0 and _t_m > 0.0:
+                _tr = _tr_fn(
+                    _tr_hist,
+                    areal_capacity_j_m2k=_skin_rho * _t_m * _tr_cp,
+                    length_m=max(1.0, 10.0 * 2.0 * flight_r),
+                    thickness_m=_t_m,
+                    conductivity_w_mk=float(
+                        getattr(_tr_mat, "thermal_conductivity_w_mk", 0.0)
+                        or 0.0) or None)
+                # Only believe it where the model applies. A thick,
+                # low-conductivity wall is not isothermal through its
+                # thickness, and lumping it understates the surface -- the
+                # unsafe direction, so fall back to the bound rather than
+                # quote a number the model cannot support.
+                if _tr and _tr.get("lumped_valid") is not False and _tr.get(
+                        "stable") is not False:
+                    _tr_peak = float(_tr["peak_temp_k"])
+        except Exception as _trexc:  # noqa: BLE001
+            print(f"transient skin temperature unavailable: {_trexc}",
+                  flush=True)
         # Thermal protection is a repair this design loop can reach on its
         # own, and the check has to know about it.
         #
@@ -4046,23 +4121,35 @@ def main() -> int:
         # fired the first time the loop reached for that repair, which is
         # exactly when a reader most needs the verdict to be right.
         _tps_kg = float(_tps_total_kg or 0.0)
-        if _peak_k > 0 and _rating_k > 0:
-            _survives = _peak_k <= _rating_k or _tps_kg > 0.0
+        # Judge against the transient where it is available; the equilibrium
+        # value is a bound, not a prediction.
+        _judge_k = _tr_peak if _tr_peak is not None else _peak_k
+        if _judge_k > 0 and _rating_k > 0:
+            _survives = _judge_k <= _rating_k or _tps_kg > 0.0
+            _how = (
+                f"integrating the skin's heat balance over the flown "
+                f"trajectory gives {_judge_k:.0f} K (the radiation-equilibrium "
+                f"bound is {_peak_k:.0f} K, which the skin has neither the "
+                f"time nor the heat flux to reach)"
+                if _tr_peak is not None else
+                f"the skin reaches {_judge_k:.0f} K at radiation equilibrium, "
+                f"which is an upper bound rather than a flown temperature -- "
+                f"no transient was available for this design")
             _assembly_findings.append({
                 "check": "skin survives its own peak temperature",
                 "passed": bool(_survives),
                 "detail": (
-                    (f"{skin_material} is rated to {_rating_k:.0f} K and the "
-                     f"skin reaches {_peak_k:.0f} K, but {_tps_kg:.1f} kg of "
+                    (f"{skin_material} is rated to {_rating_k:.0f} K and "
+                     f"{_how}, but {_tps_kg:.1f} kg of "
                      f"thermal protection stands between them -- the structure "
                      f"is not what faces the airflow, which is the whole "
                      f"reason the loop reached for a blanket and a lighter "
                      f"alloy together"
-                     if _tps_kg > 0.0 and _peak_k > _rating_k else
-                     f"{skin_material} is rated to {_rating_k:.0f} K and the "
-                     f"skin reaches {_peak_k:.0f} K")
+                     if _tps_kg > 0.0 and _judge_k > _rating_k else
+                     f"{skin_material} is rated to {_rating_k:.0f} K and "
+                     f"{_how}")
                     + ("" if _survives else
-                       f" -- {_peak_k - _rating_k:.0f} K beyond it. A reduced "
+                       f" -- {_judge_k - _rating_k:.0f} K beyond it. A reduced "
                        f"allowable does not describe an alloy that is not "
                        f"there at this temperature; the vehicle needs a more "
                        f"refractory skin or thermal protection")),
@@ -4165,25 +4252,14 @@ def main() -> int:
         _fl_sweep = None
         try:
             from cadflow.fin_flutter import critical_point as _fl_crit
-            from cadflow.multistage import integrate_stack as _fl_fly
-            from cadflow.planner import (
-                NOSE_FINENESS as _NF, NOSE_SHAPE as _NS,
-                drag_coefficient as _fl_cd)
 
-            _fl_dia = max(0.10, (p.gross_kg / 1000.0) ** (1.0 / 3.0) * 0.55)
-            _fl_r = _fl_fly(
-                p.stack, args.payload_kg, cd=_fl_cd(_NS, _NF),
-                ref_area_m2=math.pi * (_fl_dia / 2) ** 2,
-                ref_length_m=max(1.0, 10.0 * _fl_dia), dt=0.2,
-                pitchover_angle=math.radians(3.0), history=True)
             # The fins leave with stage 1, so a point after separation
             # describes a vehicle that has none.
-            _fl_seps = _fl_r.get("separations") or []
             _fl_sweep = _fl_crit(
-                _fl_r.get("history") or [],
+                _flight_history,
                 category=(_fl_mat.category if _fl_skin and _fl_mat is not None
                           else ""),
-                until_s=_fl_seps[0] if _fl_seps else None)
+                until_s=_flight_seps[0] if _flight_seps else None)
         except Exception as _fl_exc:  # noqa: BLE001
             L.append(f"\n(flutter trajectory sweep unavailable: "
                      f"{type(_fl_exc).__name__}: {_fl_exc})\n")

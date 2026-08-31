@@ -206,3 +206,37 @@ def modulus_at_temperature_gpa(material: SpaceMaterial,
     """This material's Young's modulus at ``temp_k``, GPa, and the family used."""
     fraction, family = modulus_retention(material.category, temp_k)
     return material.youngs_modulus_gpa * fraction, family
+
+
+#: Specific heat capacity at room temperature, J/(kg K), by alloy family.
+#:
+#: Family-level for the same reason as the retention curves: within a family
+#: these sit within a few percent of each other, and per-alloy values would be
+#: inventing precision. The catalogue had no specific heat at all, so the
+#: transient skin temperature model had no thermal mass to work with.
+#:
+#: Room-temperature values, and specific heat rises with temperature -- roughly
+#: 20% for aluminium between 300 and 800 K. Using the cold value understates
+#: the skin's thermal mass and so overstates how hot it gets, which is the
+#: conservative direction for a survival check.
+SPECIFIC_HEAT_J_KGK: dict[str, float] = {
+    "aluminum": 900.0,
+    "titanium": 520.0,
+    "steel": 500.0,
+    "superalloy": 435.0,
+    "copper": 385.0,
+    "composite": 1000.0,
+    "ceramic": 800.0,
+    "polymer": 1500.0,
+    "tps": 1100.0,
+}
+
+
+def specific_heat_j_kgk(category: str) -> float | None:
+    """Specific heat for this material family, or None if it has no entry.
+
+    None rather than a default: a made-up thermal mass would silently set the
+    temperature the survival check gates on, and a caller that cannot find one
+    should fall back to the radiation-equilibrium bound and say so.
+    """
+    return SPECIFIC_HEAT_J_KGK.get(category)
