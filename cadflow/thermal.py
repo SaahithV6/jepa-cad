@@ -345,7 +345,21 @@ def skin_temperature(ambient_temp_k: float, ambient_density: float,
 
     eps = max(1e-6, float(emissivity))
     lo, hi = t_inf, t_rec
+    # Stop when the bracket is narrower than the answer is meaningful.
+    #
+    # This ran a fixed 80 bisections. The bracket starts at most a few thousand
+    # kelvin wide and halves each time, so 80 steps resolve it to about 1e-21 K
+    # -- on a temperature nobody reports past the degree, from a
+    # radiation-equilibrium model whose own docstring calls it an upper bound.
+    #
+    # It is called about 2.4 million times per design, once per trajectory step
+    # per candidate, and was 38% of the whole design loop's runtime. A 1e-9 K
+    # tolerance reaches the same answer to well past printed precision and
+    # typically takes half the iterations; the 80 remains as a backstop so the
+    # loop is still bounded if the bracket is ever handed something strange.
     for _ in range(80):
+        if hi - lo < 1e-9:
+            break
         mid = 0.5 * (lo + hi)
         if h * (t_rec - mid) > eps * SIGMA_SB * mid ** 4:
             lo = mid

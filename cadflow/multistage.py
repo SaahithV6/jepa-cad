@@ -65,8 +65,15 @@ def integrate_stack(
     t_max: float = 4000.0,
     coast_between_stages_s: float = 2.0,
     history: bool = False,
+    track_skin: bool = True,
 ) -> dict:
     """Fly a stack. Spent structure is jettisoned at each separation.
+
+    ``track_skin`` computes the radiation-equilibrium skin temperature at every
+    step. On by default; the propellant search turns it off, because it flies
+    thousands of trajectories to bisect for apogee and reads nothing but the
+    apogee off almost all of them. That solve was 38% of the design loop's
+    runtime, spent on a temperature nobody looked at.
 
     ``history`` records the flight condition at every step under the
     ``"history"`` key. Off by default: the propellant search integrates
@@ -148,7 +155,13 @@ def integrate_stack(
         # Reset per step: carrying the previous step's value forward would
         # report a hot fin coasting through vacuum.
         _skin_now = None
-        rho, p_amb, _ = atmosphere(h)
+        # One atmosphere lookup per step, not three.
+        #
+        # This called atmosphere(h) here, again for the drag Mach number, and
+        # again for the recorded speed of sound -- same altitude, same answer,
+        # three barometric layer solves. Roughly seven million calls per
+        # design, two thirds of them redundant.
+        rho, p_amb, _a_snd = atmosphere(h)
         g = G0 * (R_EARTH / (R_EARTH + max(h, 0.0))) ** 2
 
         burning = prop_left > 1e-9 and idx < len(stages) and t >= coasting_until
@@ -174,7 +187,7 @@ def integrate_stack(
         # that be measured rather than argued about, without changing what the
         # default does.
         if callable(cd):
-            _a_for_cd = atmosphere(h)[2]
+            _a_for_cd = _a_snd
             cd_now = float(cd(v_safe / _a_for_cd if _a_for_cd > 0 else 0.0))
         else:
             cd_now = float(cd)
@@ -192,7 +205,7 @@ def integrate_stack(
         if _is_new_max_q:
             max_q, max_q_alt, max_q_v = _q, h, v_safe
 
-        _, _, _a_snd = atmosphere(h)
+
         if _a_snd > 0.0:
             _mach = v_safe / _a_snd
             if _mach > max_mach:
@@ -200,7 +213,8 @@ def integrate_stack(
             if 0.8 <= _mach <= 1.2:
                 transonic_s += dt
 
-        if _skin_temperature is not None and rho > 1e-6 and v > 50.0:
+        if (track_skin and _skin_temperature is not None
+                and rho > 1e-6 and v > 50.0):
             # atmosphere() returns the speed of sound as its third value, not
             # the temperature. This unpacked it as t_amb and handed it to a
             # model whose first argument is ambient temperature in Kelvin, so

@@ -218,7 +218,8 @@ def fly_plan(total_prop: float, fractions: list[float], payload: float,
              nose_fineness: float = NOSE_FINENESS,
              of_ratio: float | None = None,
              twr_by_stage: list[float] | None = None,
-             history: bool = False):
+             history: bool = False,
+             track_skin: bool = True):
     stages, gross, split = build_stack_n(total_prop, fractions, payload, pc, prop,
                                          of_ratio, twr_by_stage)
     dia = max(0.10, (gross / 1000.0) ** (1.0 / 3.0) * 0.55)
@@ -230,7 +231,7 @@ def fly_plan(total_prop: float, fractions: list[float], payload: float,
                         ref_length_m=max(1.0, 10.0 * dia),
                         dt=0.2,
                         pitchover_angle=math.radians(pitchover_deg),
-                        history=history)
+                        history=history, track_skin=track_skin)
     return r["apogee_m"] / 1000.0, gross, stages, split, r
 
 
@@ -264,8 +265,11 @@ def solve_for(target_km: float, fractions: list[float], payload: float,
     # to allow a vehicle that heavy or the search reports no solution for a
     # mission that is merely expensive. 40,000 km already needs ~650x payload.
     lo, hi = payload * 0.3, payload * 400000.0
-    a_lo, *_ = fly_plan(lo, fractions, payload, pc, prop, pitchover_deg, nose_shape, nose_fineness, of_ratio, twr_by_stage)
-    a_hi, *_ = fly_plan(hi, fractions, payload, pc, prop, pitchover_deg, nose_shape, nose_fineness, of_ratio, twr_by_stage)
+    # Bracket and pre-scan read the apogee and discard everything else, so
+    # they have no use for a skin temperature. Computing one at every step of
+    # every probe was the single largest cost in the design loop.
+    a_lo, *_ = fly_plan(lo, fractions, payload, pc, prop, pitchover_deg, nose_shape, nose_fineness, of_ratio, twr_by_stage, track_skin=False)
+    a_hi, *_ = fly_plan(hi, fractions, payload, pc, prop, pitchover_deg, nose_shape, nose_fineness, of_ratio, twr_by_stage, track_skin=False)
     if not (a_lo <= target_km <= a_hi):
         return None
 
@@ -281,7 +285,7 @@ def solve_for(target_km: float, fractions: list[float], payload: float,
     prev_x, prev_a = lo, a_lo
     for i in range(1, n_scan + 1):
         x = lo * (hi / lo) ** (i / n_scan)
-        a, *_ = fly_plan(x, fractions, payload, pc, prop, pitchover_deg, nose_shape, nose_fineness, of_ratio, twr_by_stage)
+        a, *_ = fly_plan(x, fractions, payload, pc, prop, pitchover_deg, nose_shape, nose_fineness, of_ratio, twr_by_stage, track_skin=False)
         if a >= target_km:
             lo, hi = prev_x, x
             break
@@ -300,7 +304,8 @@ def solve_for(target_km: float, fractions: list[float], payload: float,
     for _ in range(40):
         mid = math.sqrt(lo * hi)
         a, gross, stages, split, r = fly_plan(mid, fractions, payload, pc, prop,
-                                             pitchover_deg, nose_shape, nose_fineness, of_ratio, twr_by_stage)
+                                             pitchover_deg, nose_shape, nose_fineness, of_ratio, twr_by_stage,
+                                             track_skin=False)
         err = abs(a - target_km) / target_km if math.isfinite(a) else float("inf")
         if err < best_err:
             best_err, best = err, (mid, a, gross, stages, split, r)
@@ -312,7 +317,21 @@ def solve_for(target_km: float, fractions: list[float], payload: float,
             hi = mid
     if best is None or best_err > 0.10:
         return None
-    return best
+    # Re-fly the winner once, with the skin temperature this time.
+    #
+    # The bisection compares apogees and nothing else, so every probe computing
+    # a full skin-temperature history was work for an answer only the winner's
+    # caller ever reads -- up to forty trajectories per solve, each solving a
+    # radiation balance at every step. Flying the chosen one again costs a
+    # single integration and leaves the returned trajectory carrying exactly
+    # the fields it always did.
+    #
+    # Deterministic, so this reproduces the probe's own apogee; asserting that
+    # would be checking Python's arithmetic rather than this program.
+    mid = best[0]
+    return (mid,) + tuple(fly_plan(mid, fractions, payload, pc, prop,
+                                   pitchover_deg, nose_shape, nose_fineness,
+                                   of_ratio, twr_by_stage))
 
 
 def _splits_for(n: int) -> list[list[float]]:
