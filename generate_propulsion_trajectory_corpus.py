@@ -205,18 +205,41 @@ def nozzle_performance(
     """Ideal-rocket performance, with flow separation when over-expanded."""
     r_specific = R_UNIV / mol_mass
 
-    # An over-expanded nozzle separates rather than paying the full pressure
-    # debt; the effective exit plane moves upstream to the separation point.
-    eps_max = separation_limited_ratio(chamber_pressure, ambient_pressure, gamma)
-    separated = expansion_ratio > eps_max
-    eps_eff = min(expansion_ratio, eps_max)
-
     (gp1, gm1, _, _, half_gm1, pe_expo, _, _,
      vandenkerckhove, cf_pref, cf_expo) = _gamma_constants(gamma)
 
-    mach_e = exit_mach_from_area_ratio(eps_eff, gamma)
-    # isentropic static/stagnation pressure ratio at the exit
-    pe_pc = (1.0 + half_gm1 * mach_e * mach_e) ** pe_expo
+    # An over-expanded nozzle separates rather than paying the full pressure
+    # debt; the effective exit plane moves upstream to the separation point.
+    #
+    # Test for it before solving for it. Summerfield is exactly
+    # p_exit < 0.4 p_ambient, and the fully expanded exit Mach comes from a
+    # cached inversion, so the attached case costs one multiply and one
+    # comparison. Computing the separation-limited area ratio first -- a sqrt
+    # and two pow() calls, plus an area-Mach evaluation inside it -- and then
+    # finding it does not bind was nearly all of its own cost: across a
+    # design's three million nozzle evaluations only 1.11% are separated.
+    #
+    # The two tests are the same test. eps_max is the area ratio at the Mach
+    # where static pressure reaches 0.4 p_ambient; area ratio rises with Mach
+    # and pressure falls with it, so expansion_ratio > eps_max holds exactly
+    # when the fully expanded exit pressure is below 0.4 p_ambient. The
+    # separated branch below is the original code unchanged, so the case that
+    # does bind is computed exactly as before.
+    mach_full = exit_mach_from_area_ratio(expansion_ratio, gamma)
+    pe_pc_full = (1.0 + half_gm1 * mach_full * mach_full) ** pe_expo
+    if pe_pc_full * chamber_pressure >= 0.4 * ambient_pressure:
+        separated = False
+        eps_eff = expansion_ratio
+        mach_e = mach_full
+        pe_pc = pe_pc_full
+    else:
+        eps_max = separation_limited_ratio(chamber_pressure, ambient_pressure,
+                                           gamma)
+        separated = expansion_ratio > eps_max
+        eps_eff = min(expansion_ratio, eps_max)
+        mach_e = exit_mach_from_area_ratio(eps_eff, gamma)
+        # isentropic static/stagnation pressure ratio at the exit
+        pe_pc = (1.0 + half_gm1 * mach_e * mach_e) ** pe_expo
     p_exit = pe_pc * chamber_pressure
     expansion_ratio = eps_eff
 
