@@ -162,7 +162,19 @@ def integrate_stack(
         # three barometric layer solves. Roughly seven million calls per
         # design, two thirds of them redundant.
         rho, p_amb, _a_snd = atmosphere(h)
-        g = G0 * (R_EARTH / (R_EARTH + max(h, 0.0))) ** 2
+        # Radius at this altitude, computed once and reused by the gravity
+        # term and the flight-path rate below. Both read the same h; the
+        # downrange term further down reads the *updated* h and recomputes.
+        #
+        # Written as a conditional rather than max(h, 0.0) because this is one
+        # of about eight clamps per trajectory step and the integrator runs
+        # roughly 28 million of them per design -- max() is a call, this is an
+        # inline compare. The argument order is not cosmetic: max(h, 0.0)
+        # returns NaN for NaN h, so a diverged trajectory stays visibly
+        # diverged, and `0.0 if 0.0 > h else h` preserves exactly that.
+        # `h if h > 0.0 else 0.0` would quietly turn it into a valid altitude.
+        _r = R_EARTH + (0.0 if 0.0 > h else h)
+        g = G0 * (R_EARTH / _r) ** 2
 
         burning = prop_left > 1e-9 and idx < len(stages) and t >= coasting_until
         if burning:
@@ -177,7 +189,7 @@ def integrate_stack(
         else:
             thrust, mdot = 0.0, 0.0
 
-        v_safe = max(v, 1e-3)
+        v_safe = 1e-3 if 1e-3 > v else v
         # cd may be a number or a function of Mach.
         #
         # Linear slender-body theory gives a Mach-independent wave drag area,
@@ -284,12 +296,14 @@ def integrate_stack(
                 ignition_ambient_pa[idx] = p_amb
 
         dv = thrust / m - g * math.sin(fpa) - drag / m
-        dfpa = -(g / v_safe - v_safe / (R_EARTH + max(h, 0.0))) * math.cos(fpa)
+        dfpa = -(g / v_safe - v_safe / _r) * math.cos(fpa)
 
         v += dv * dt
         fpa += dfpa * dt
         h += v * math.sin(fpa) * dt
-        x += v * math.cos(fpa) * R_EARTH / (R_EARTH + max(h, 0.0)) * dt
+        # h moved on the line above, so this radius is not _r.
+        x += (v * math.cos(fpa) * R_EARTH
+              / (R_EARTH + (0.0 if 0.0 > h else h)) * dt)
         burned = mdot * dt
         m -= burned
         prop_left -= burned

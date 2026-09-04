@@ -247,7 +247,8 @@ def nozzle_performance(
     c_star = math.sqrt(r_specific * chamber_temp) / vandenkerckhove
 
     # momentum term of the thrust coefficient
-    cf_mom = math.sqrt(cf_pref * max(0.0, 1.0 - pe_pc ** cf_expo))
+    _cf_inner = 1.0 - pe_pc ** cf_expo
+    cf_mom = math.sqrt(cf_pref * (_cf_inner if _cf_inner > 0.0 else 0.0))
     # pressure term, the part that makes Isp altitude-dependent
     cf = cf_mom + (p_exit - ambient_pressure) / chamber_pressure * expansion_ratio
 
@@ -333,7 +334,7 @@ def ambient_temperature_k(h: float) -> float:
     Both values are a few hundred in SI units, which is what let that survive:
     nothing looked obviously wrong at any point.
     """
-    return _ussa_state(max(0.0, h))[0]
+    return _ussa_state(h if h > 0.0 else 0.0)[0]
 
 
 def _ussa_state(h: float) -> tuple[float, float]:
@@ -386,7 +387,11 @@ def atmosphere(h: float) -> tuple[float, float, float]:
     through the troposphere and locked at a different value above it. The
     algebra was right and the atmosphere was wrong.
     """
-    h = max(0.0, h)
+    # max(0.0, h) with the constant first, which returns 0.0 for NaN h; the
+    # conditional reproduces that exactly. Note this differs from the
+    # max(h, 0.0) in the integrator, which propagates NaN -- the two orders
+    # are not interchangeable and both are deliberate here.
+    h = h if h > 0.0 else 0.0
     t, p = _ussa_state(h)
     return p / (R_AIR * t), p, math.sqrt(GAMMA_SOUND * R_AIR * t)
 

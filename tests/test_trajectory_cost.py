@@ -26,6 +26,7 @@ are deterministic.
 
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 
@@ -47,8 +48,6 @@ from cadflow.planner import (  # noqa: E402
 def _fly(track_skin: bool, history: bool = False):
     p = plan(2000.0, 1000.0)
     dia = max(0.10, (p.gross_kg / 1000.0) ** (1.0 / 3.0) * 0.55)
-    import math
-
     return p, multistage.integrate_stack(
         p.stack, 1000.0, cd=drag_coefficient(NOSE_SHAPE, NOSE_FINENESS),
         ref_area_m2=math.pi * (dia / 2) ** 2,
@@ -164,3 +163,57 @@ def test_the_atmosphere_is_read_once_per_step():
     assert code.count("atmosphere(h)") == 1, (
         f"{code.count('atmosphere(h)')} atmosphere lookups per integration "
         f"step; the altitude has not changed between them")
+
+
+# ------------------------------------------------- clamp semantics after rewrite
+def test_the_clamps_keep_max_semantics_including_nan():
+    """max(a, b) is `b if b > a else a`, and the order is not cosmetic.
+
+    The per-step clamps were rewritten as inline conditionals -- about eight
+    per trajectory step, 28 million per design, and a call is dearer than a
+    compare. The rewrite is only safe if it reproduces max() exactly, and the
+    trap is NaN:
+
+        max(h, 0.0)  -> NaN   (variable first: a diverged trajectory stays
+                               visibly diverged)
+        max(0.0, h)  -> 0.0   (constant first: NaN becomes a valid altitude)
+
+    Both forms are in this codebase for the same intent, and the rewrite kept
+    each one's behaviour rather than unifying them. `h if h > 0.0 else 0.0`
+    matches the second and silently breaks the first.
+    """
+    nan = float("nan")
+    # the two orderings genuinely differ, or this test is guarding nothing
+    assert math.isnan(max(nan, 0.0))
+    assert max(0.0, nan) == 0.0
+
+    # the conditional forms used in the code reproduce each one
+    h = nan
+    assert math.isnan(0.0 if 0.0 > h else h), "integrator form must keep NaN"
+    assert (h if h > 0.0 else 0.0) == 0.0, "atmosphere form must flatten NaN"
+
+
+def test_the_atmosphere_still_flattens_a_nan_altitude():
+    """Pinned because it is behaviour, not an accident of how it was written.
+
+    atmosphere and ambient_temperature_k clamp with the constant first, so a
+    NaN altitude returns sea level rather than propagating. Whether that is the
+    right choice is a separate question -- what matters here is that rewriting
+    the clamp did not change it.
+    """
+    from generate_propulsion_trajectory_corpus import (ambient_temperature_k,
+                                                       atmosphere)
+
+    rho, p, a = atmosphere(float("nan"))
+    assert rho == pytest.approx(1.2250, rel=1e-3)
+    assert p == pytest.approx(101325.0, rel=1e-6)
+    assert a == pytest.approx(340.29, rel=1e-3)
+    assert ambient_temperature_k(float("nan")) == pytest.approx(288.15)
+
+
+def test_a_negative_altitude_is_clamped_not_extrapolated():
+    """Below sea level the layer table has no data and the barometric
+    formula would extrapolate a denser atmosphere than exists."""
+    from generate_propulsion_trajectory_corpus import atmosphere
+
+    assert atmosphere(-500.0) == atmosphere(0.0)
